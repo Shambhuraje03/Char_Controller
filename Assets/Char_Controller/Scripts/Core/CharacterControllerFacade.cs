@@ -1,6 +1,140 @@
+using System;
+using ParkourController.Animation;
+using ParkourController.Configs;
+using ParkourController.HFSM;
+using ParkourController.IK;
+using ParkourController.Input;
+using ParkourController.Motor;
+using ParkourController.Scanner;
 using UnityEngine;
 
 namespace ParkourController.Core
 {
-    public sealed class CharacterControllerFacade : MonoBehaviour { }
+    public sealed class CharacterControllerFacade : MonoBehaviour
+    {
+        [Header("Read-Only Config Assets")]
+        [SerializeField] private LocomotionConfig locomotionConfig;
+        [SerializeField] private JumpConfig jumpConfig;
+        [SerializeField] private ParkourConfig parkourConfig;
+        [SerializeField] private FluidFlightConfig fluidFlightConfig;
+        [SerializeField] private CameraConfig cameraConfig;
+
+        [Header("Scene Subsystems")]
+        [SerializeField] private CharacterController cc;
+        [SerializeField] private Animator animator;
+        [SerializeField] private InputReader inputReader;
+        [SerializeField] private EnvironmentScanner scanner;
+        [SerializeField] private HybridMovementMotor motor;
+        [SerializeField] private MonoBehaviour ikProviderBehaviour;
+
+        public CharacterContext Context { get; private set; }
+        public CameraConfig CameraConfig => cameraConfig;
+        public event Action<Vector3, bool> CameraWarpRequested;
+
+        private AnimatorBridge _animatorBridge;
+        private CharacterHFSM _hfsm;
+        private ICharacterIK _ikSystem;
+
+        private void Awake()
+        {
+            ValidateReferences();
+
+            Context = new CharacterContext();
+            _ikSystem = ikProviderBehaviour as ICharacterIK;
+            _animatorBridge = new AnimatorBridge(animator, Context);
+
+            inputReader.Initialize(Context, locomotionConfig, jumpConfig);
+            scanner.Initialize(Context, cc, locomotionConfig, parkourConfig, fluidFlightConfig);
+            motor.Initialize(Context, cc, locomotionConfig, jumpConfig, fluidFlightConfig, _ikSystem);
+            _ikSystem?.Initialize(Context, animator, transform);
+
+            _hfsm = new CharacterHFSM(
+                Context,
+                _animatorBridge,
+                _ikSystem,
+                locomotionConfig,
+                jumpConfig,
+                parkourConfig,
+                fluidFlightConfig);
+        }
+
+        private void Update()
+        {
+            if (Context.IsPaused) return;
+
+            float dt = Mathf.Min(Time.deltaTime, 0.05f);
+            Context.DeltaTime = dt;
+            _hfsm.Tick(dt);
+        }
+
+        public void SetPaused(bool paused)
+        {
+            if (Context == null) return;
+            Context.IsPaused = paused;
+            inputReader.SetPaused(paused);
+        }
+
+        public void ApplyExternalImpulse(Vector3 impulse, bool interruptParkour = false)
+        {
+            if (interruptParkour && animator != null && animator.isMatchingTarget)
+            {
+                animator.InterruptMatchTarget(false);
+            }
+
+            Context.ExternalVelocity += new Vector3(impulse.x, 0f, impulse.z);
+            if (impulse.y > 0.5f)
+            {
+                Context.VerticalVelocity = impulse.y;
+                Context.CoyoteTimer = 0f;
+                Context.TimeSinceLastJump = 0f;
+                _hfsm.ForceAirborneFall();
+            }
+        }
+
+        public void Teleport(Vector3 destPos, Quaternion destRot, bool hardCameraCut)
+        {
+            Vector3 delta = destPos - transform.position;
+            if (animator != null && animator.isMatchingTarget)
+            {
+                animator.InterruptMatchTarget(false);
+            }
+
+            cc.enabled = false;
+            cc.height = locomotionConfig.standingHeight;
+            cc.center = new Vector3(0f, locomotionConfig.standingHeight * 0.5f, 0f);
+            cc.stepOffset = Mathf.Max(locomotionConfig.minStepOffset, locomotionConfig.baseStepOffset);
+            transform.SetPositionAndRotation(destPos, destRot);
+            cc.enabled = true;
+            Physics.SyncTransforms();
+
+            Context.ResetTransientKinematics();
+            _animatorBridge.ResetAllParameters();
+            _ikSystem?.ResetAllWeightsImmediate();
+            _hfsm.ForceGroundedIdle();
+
+            CameraWarpRequested?.Invoke(delta, hardCameraCut);
+        }
+
+        private void OnDisable()
+        {
+            CameraWarpRequested = null;
+        }
+
+        private void ValidateReferences()
+        {
+            Debug.Assert(locomotionConfig != null, "[Facade] Missing LocomotionConfig.", this);
+            Debug.Assert(jumpConfig != null, "[Facade] Missing JumpConfig.", this);
+            Debug.Assert(parkourConfig != null, "[Facade] Missing ParkourConfig.", this);
+            Debug.Assert(fluidFlightConfig != null, "[Facade] Missing FluidFlightConfig.", this);
+            Debug.Assert(cameraConfig != null, "[Facade] Missing CameraConfig.", this);
+            Debug.Assert(cc != null, "[Facade] Missing CharacterController.", this);
+            Debug.Assert(inputReader != null, "[Facade] Missing InputReader.", this);
+            Debug.Assert(scanner != null, "[Facade] Missing EnvironmentScanner.", this);
+            Debug.Assert(motor != null, "[Facade] Missing HybridMovementMotor.", this);
+            if (ikProviderBehaviour != null)
+            {
+                Debug.Assert(ikProviderBehaviour is ICharacterIK, "[Facade] ikProviderBehaviour must implement ICharacterIK.", this);
+            }
+        }
+    }
 }

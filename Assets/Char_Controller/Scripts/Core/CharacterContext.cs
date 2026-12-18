@@ -1,0 +1,163 @@
+using UnityEngine;
+
+namespace ParkourController.Core
+{
+    public enum ActiveInputDeviceType
+    {
+        KeyboardMouse = 0,
+        Gamepad = 1
+    }
+
+    public enum CharacterOrientationMode
+    {
+        FreeRun = 0,
+        StrafeLockOn = 1
+    }
+
+    public struct ParkourCandidateData
+    {
+        public bool IsValid;
+        public Vector3 WallPoint;
+        public Vector3 WallNormal;
+        public Vector3 TopPoint;
+        public float ObstacleHeight;
+        public float ObstacleThickness;
+        public bool HasDropOffBehind;
+        public bool IsUltraThinRailing;
+    }
+
+    public struct LedgeHopCandidateData
+    {
+        public bool IsValid;
+        public Vector3 TargetLipPoint;
+        public Vector3 TargetWallNormal;
+    }
+
+    public struct DropToHangCandidateData
+    {
+        public bool IsValid;
+        public Vector3 LipPoint;
+        public Vector3 WallNormal;
+    }
+
+    public sealed class CharacterContext
+    {
+        // 1. Input & Forgiveness
+        public Vector2 RawMoveInput;
+        public Vector3 WorldMoveDir;
+        public readonly Vector2[] InputHistory = new Vector2[3];
+        public ActiveInputDeviceType ActiveInputDevice;
+        public bool SprintHeld;
+        public bool SprintToggleActive;
+        public bool CrouchHeld;
+        public bool CrouchToggleActive;
+        public bool JumpHeld;
+        public bool ClimbHeld;
+        public bool IsPaused;
+        public float CoyoteTimer;
+        public float JumpBufferTimer;
+        public float RollBufferTimer;
+        public float LedgeDropCooldown;
+        public float AirControlLockTimer;
+        public int LatchedShimmySign;
+        public Vector2 LatchedRawStickDir;
+        public bool IsShimmyInputLatched;
+
+        // 2. Kinematics, Platforms & Impulses
+        public float DeltaTime;
+        public Vector3 Velocity;
+        public Vector3 ActualVelocity;
+        public Vector3 ExternalVelocity;
+        public float VerticalVelocity;
+        public float VerticalDisplacementY;
+        public float PeakDownwardSpeed;
+        public float PlanarSpeed;
+        public float ActualPlanarSpeed;
+        public bool IsGrounded;
+        public bool IsRunningIntoWall;
+        public bool IsCrushed;
+        public CollisionFlags LastCollisionFlags;
+        public float TimeSinceLastGrounded;
+        public float TimeSinceLastJump;
+        public Vector3 GroundNormal = Vector3.up;
+        public Vector3 SteepNormal;
+        public float SlopeAngle;
+        public Rigidbody ConnectedBody;
+        public Transform ConnectedPlatform;
+        public Vector3 ConnectionLocalPos;
+        public Quaternion PrevPlatformRot = Quaternion.identity;
+        public Vector3 PlatformDisplacementDelta;
+        public Vector3 PlatformLinearVelocity;
+        public float PlatformYawDeltaDeg;
+
+        // 3. Spatial Scanner Snapshots
+        public ParkourCandidateData ParkourCandidate;
+        public ScriptableObject ActiveParkourAction;
+        public bool IsCrouchMantle;
+        public bool LedgeHit;
+        public Vector3 LedgeWallNormal;
+        public Vector3 LedgeLeftHandPos;
+        public Vector3 LedgeRightHandPos;
+        public LedgeHopCandidateData LedgeHopCandidate;
+        public DropToHangCandidateData DropToHangCandidate;
+        public float Submergence;
+        public float WaterSurfaceY;
+        public bool HasStandingHeadroom = true;
+        public bool HasCrouchHeadroom = true;
+        public bool IsCameraUnderwater;
+
+        // 4. Motor & IK Ownership
+        public bool UseRootMotion;
+        public bool RootMotionControlsVertical;
+        public bool RootMotionControlsRotation;
+        public float RootMotionMultiplier = 1f;
+        public CharacterOrientationMode OrientationMode = CharacterOrientationMode.FreeRun;
+        public int AirJumpsRemaining;
+        public bool AllowWallHandIK;
+        public bool AllowFootIK;
+        public bool AllowLedgeHandIK;
+        public int LastRequestedBaseFullPathHash;
+
+        // Telemetry Label (no runtime allocations)
+        public string ActiveStateLabel = "Boot";
+
+        public void ResetTransientKinematics()
+        {
+            Velocity = Vector3.zero;
+            ActualVelocity = Vector3.zero;
+            ExternalVelocity = Vector3.zero;
+            VerticalVelocity = 0f;
+            VerticalDisplacementY = 0f;
+            PeakDownwardSpeed = 0f;
+            PlanarSpeed = 0f;
+            ActualPlanarSpeed = 0f;
+            IsGrounded = false;
+            IsRunningIntoWall = false;
+            IsCrushed = false;
+            LastCollisionFlags = CollisionFlags.None;
+            TimeSinceLastGrounded = 0f;
+            TimeSinceLastJump = 999f;
+            GroundNormal = Vector3.up;
+            SteepNormal = Vector3.zero;
+            SlopeAngle = 0f;
+            ConnectedBody = null;
+            ConnectedPlatform = null;
+            PlatformDisplacementDelta = Vector3.zero;
+            PlatformLinearVelocity = Vector3.zero;
+            PlatformYawDeltaDeg = 0f;
+            CoyoteTimer = 0f;
+            JumpBufferTimer = 0f;
+            RollBufferTimer = 0f;
+            LedgeDropCooldown = 0f;
+            AirControlLockTimer = 0f;
+            IsShimmyInputLatched = false;
+            LatchedShimmySign = 0;
+            LatchedRawStickDir = Vector2.zero;
+            UseRootMotion = false;
+            RootMotionControlsVertical = false;
+            RootMotionControlsRotation = false;
+            RootMotionMultiplier = 1f;
+            LastRequestedBaseFullPathHash = 0;
+        }
+    }
+}
