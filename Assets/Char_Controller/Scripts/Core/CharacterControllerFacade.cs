@@ -29,6 +29,8 @@ namespace ParkourController.Core
 
         public CharacterContext Context { get; private set; }
         public CameraConfig CameraConfig => cameraConfig;
+        public CharacterController Controller => cc;
+        public Animator Animator => animator;
         public event Action<Vector3, bool> CameraWarpRequested;
 
         private AnimatorBridge _animatorBridge;
@@ -44,6 +46,8 @@ namespace ParkourController.Core
             _animatorBridge = new AnimatorBridge(animator, Context);
 
             inputReader.Initialize(Context, locomotionConfig, jumpConfig);
+            inputReader.PauseStateChanged += HandlePauseStateChanged;
+
             scanner.Initialize(Context, cc, locomotionConfig, parkourConfig, fluidFlightConfig);
             motor.Initialize(Context, cc, locomotionConfig, jumpConfig, fluidFlightConfig, _ikSystem);
             _ikSystem?.Initialize(Context, animator, transform);
@@ -61,9 +65,7 @@ namespace ParkourController.Core
         private void Update()
         {
             if (Context.IsPaused) return;
-
-            float dt = Mathf.Min(Time.deltaTime, 0.05f);
-            Context.DeltaTime = dt;
+            float dt = Context.DeltaTime > 0f ? Context.DeltaTime : Mathf.Min(Time.deltaTime, 0.05f); _hfsm.Tick(dt);
             _hfsm.Tick(dt);
         }
 
@@ -72,6 +74,11 @@ namespace ParkourController.Core
             if (Context == null) return;
             Context.IsPaused = paused;
             inputReader.SetPaused(paused);
+        }
+
+        private void HandlePauseStateChanged(bool paused)
+        {
+            SetPaused(paused);
         }
 
         public void ApplyExternalImpulse(Vector3 impulse, bool interruptParkour = false)
@@ -117,6 +124,11 @@ namespace ParkourController.Core
 
         private void OnDisable()
         {
+            CameraWarpRequested = null;
+            if (inputReader != null)
+            {
+                inputReader.PauseStateChanged -= HandlePauseStateChanged;
+            }
             CameraWarpRequested = null;
         }
 

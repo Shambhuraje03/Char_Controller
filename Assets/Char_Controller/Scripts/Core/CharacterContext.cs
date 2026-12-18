@@ -14,6 +14,12 @@ namespace ParkourController.Core
         StrafeLockOn = 1
     }
 
+    public enum InputHoldMode
+    {
+        Hold = 0,
+        Toggle = 1
+    }
+
     public struct ParkourCandidateData
     {
         public bool IsValid;
@@ -53,6 +59,14 @@ namespace ParkourController.Core
         public bool CrouchToggleActive;
         public bool JumpHeld;
         public bool ClimbHeld;
+        public bool ClimbToggleActive;
+        public bool AimHeld;
+        public bool AimToggleActive;
+        public bool IsSprintActive;
+        public bool IsCrouchActive;
+        public bool IsClimbActive;
+        public bool IsAimActive;
+        public bool IsInputZeroFor3Frames = true;
         public bool IsPaused;
         public float CoyoteTimer;
         public float JumpBufferTimer;
@@ -158,6 +172,10 @@ namespace ParkourController.Core
             RootMotionControlsRotation = false;
             RootMotionMultiplier = 1f;
             LastRequestedBaseFullPathHash = 0;
+            SprintToggleActive = false;
+            IsSprintActive = false;
+            AimToggleActive = false;
+            IsAimActive = false;
         }
     }
 }
