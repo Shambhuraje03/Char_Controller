@@ -79,7 +79,12 @@ namespace ParkourController.DebugTools
                .Append(" m/s | wallPush=").AppendBool(ctx.IsRunningIntoWall).Append('\n');
 
             _sb.Append("VERT   : velY=").AppendFloat2(ctx.VerticalVelocity, _digitScratch)
-               .Append(" | peakDown=").AppendFloat2(ctx.PeakDownwardSpeed, _digitScratch).Append('\n');
+               .Append(" | peakDown=").AppendFloat2(ctx.PeakDownwardSpeed, _digitScratch)
+               .Append(" | peakH=").AppendFloat2(ctx.PeakJumpHeight, _digitScratch).Append("m\n");
+
+            _sb.Append("JUMP   : phase=").Append(ctx.JumpPhaseLabel ?? "None")
+               .Append(" | airJmp=").AppendInt(ctx.AirJumpsRemaining, _digitScratch)
+               .Append(" | nudge=").AppendBool(ctx.OverheadCornerNudgeActive).Append('\n');
 
             _sb.Append("EXTVEL : (").AppendFloat2(ctx.ExternalVelocity.x, _digitScratch)
                .Append(", ").AppendFloat2(ctx.ExternalVelocity.y, _digitScratch)
