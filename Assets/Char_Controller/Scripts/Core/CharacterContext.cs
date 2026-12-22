@@ -20,6 +20,14 @@ namespace ParkourController.Core
         Toggle = 1
     }
 
+    public enum LandingImpactTier
+    {
+        None = 0,
+        SoftLand = 1,
+        HeavyStumble = 2,
+        HardLand = 3
+    }
+
     public struct ParkourCandidateData
     {
         public bool IsValid;
@@ -76,6 +84,7 @@ namespace ParkourController.Core
         public float RollBufferTimer;
         public float LedgeDropCooldown;
         public float AirControlLockTimer;
+        public Vector3 LockedUphillDir;
         public int LatchedShimmySign;
         public Vector2 LatchedRawStickDir;
         public bool IsShimmyInputLatched;
@@ -92,6 +101,12 @@ namespace ParkourController.Core
         public float ActualPlanarSpeed;
         public float CurrentYawTurnRate;
         public bool IsGrounded;
+        public bool IsCrouching;
+        public bool IsSliding;
+        public float SlideSpeed;
+        public float CurrentCapsuleHeight = 1.80f;
+        public bool IsSteepSlopeSliding;
+        public float SteepSlideSpeed;
         public bool IsRunningIntoWall;
         public bool IsCrushed;
         public bool SnappedToGroundThisTick;
@@ -102,6 +117,16 @@ namespace ParkourController.Core
         public float DoubleJumpYawBoostTimer;
         public float JumpTakeoffY;
         public float PeakJumpHeight;
+
+        // Landing Impact & Recovery State
+        public LandingImpactTier ActiveLandingTier;
+        public LandingImpactTier LastLandingTier;
+        public float LastLandingImpactSpeed;
+        public float LastLandingTraumaSquared;
+        public float LandingRecoveryTimer;
+        public float LandingRecoveryDuration;
+        public bool IsLandingRecoveryLocked;
+
         public CollisionFlags LastCollisionFlags;
         public float TimeSinceLastGrounded;
         public float TimeSinceLastJump = 999f;
@@ -116,7 +141,7 @@ namespace ParkourController.Core
         public Vector3 PlatformLinearVelocity;
         public float PlatformYawDeltaDeg;
 
-        // 3. Spatial Scanner Snapshots (Dual-Probe Grounding + Overhead Nudge + Parkour + Water)
+        // 3. Spatial Scanner Snapshots (Dual-Probe Grounding + Overhead Nudge + Headroom + Parkour + Water)
         public bool SphereGroundHit;
         public Vector3 SphereGroundNormal = Vector3.up;
         public Vector3 SphereGroundPoint;
@@ -128,6 +153,7 @@ namespace ParkourController.Core
         public bool HasWalkableGround;
         public bool HasSteepContact;
         public float GroundGap = float.MaxValue;
+        public float SteepPerpGap = float.MaxValue;
         public Collider GroundCollider;
 
         public bool OverheadInnerHit;
@@ -178,6 +204,12 @@ namespace ParkourController.Core
             ActualPlanarSpeed = 0f;
             CurrentYawTurnRate = 0f;
             IsGrounded = false;
+            IsCrouching = false;
+            IsSliding = false;
+            SlideSpeed = 0f;
+            CurrentCapsuleHeight = 1.80f;
+            IsSteepSlopeSliding = false;
+            SteepSlideSpeed = 0f;
             IsRunningIntoWall = false;
             IsCrushed = false;
             SnappedToGroundThisTick = false;
@@ -188,6 +220,13 @@ namespace ParkourController.Core
             DoubleJumpYawBoostTimer = 0f;
             JumpTakeoffY = 0f;
             PeakJumpHeight = 0f;
+            ActiveLandingTier = LandingImpactTier.None;
+            LastLandingTier = LandingImpactTier.None;
+            LastLandingImpactSpeed = 0f;
+            LastLandingTraumaSquared = 0f;
+            LandingRecoveryTimer = 0f;
+            LandingRecoveryDuration = 0f;
+            IsLandingRecoveryLocked = false;
             LastCollisionFlags = CollisionFlags.None;
             TimeSinceLastGrounded = 0f;
             TimeSinceLastJump = 999f;
@@ -205,11 +244,14 @@ namespace ParkourController.Core
             HasWalkableGround = false;
             HasSteepContact = false;
             GroundGap = float.MaxValue;
+            SteepPerpGap = float.MaxValue;
             GroundCollider = null;
             OverheadInnerHit = false;
             OverheadOuterHitCount = 0;
             OverheadCornerNudgeActive = false;
             OverheadNudgeDisplacement = Vector3.zero;
+            HasStandingHeadroom = true;
+            HasCrouchHeadroom = true;
             ConnectedBody = null;
             ConnectedPlatform = null;
             PlatformDisplacementDelta = Vector3.zero;
@@ -220,6 +262,7 @@ namespace ParkourController.Core
             RollBufferTimer = 0f;
             LedgeDropCooldown = 0f;
             AirControlLockTimer = 0f;
+            LockedUphillDir = Vector3.zero;
             IsShimmyInputLatched = false;
             LatchedShimmySign = 0;
             LatchedRawStickDir = Vector2.zero;
@@ -232,6 +275,8 @@ namespace ParkourController.Core
             IsWalkActive = false;
             SprintToggleActive = false;
             IsSprintActive = false;
+            CrouchToggleActive = false;
+            IsCrouchActive = false;
             AimToggleActive = false;
             IsAimActive = false;
             JumpPhaseLabel = "None";

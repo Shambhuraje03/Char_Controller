@@ -31,7 +31,9 @@ namespace ParkourController.Core
         public CameraConfig CameraConfig => cameraConfig;
         public CharacterController Controller => cc;
         public Animator Animator => animator;
+
         public event Action<Vector3, bool> CameraWarpRequested;
+        public event Action<float> CameraTraumaRequested;
 
         private AnimatorBridge _animatorBridge;
         private CharacterHFSM _hfsm;
@@ -51,7 +53,7 @@ namespace ParkourController.Core
             inputReader.PauseStateChanged += HandlePauseStateChanged;
 
             scanner.Initialize(Context, cc, locomotionConfig, jumpConfig, parkourConfig, fluidFlightConfig);
-            motor.Initialize(Context, cc, locomotionConfig, jumpConfig, fluidFlightConfig, _ikSystem);
+            motor.Initialize(Context, cc, locomotionConfig, jumpConfig, fluidFlightConfig, _ikSystem, EmitCameraTrauma);
             _ikSystem?.Initialize(Context, animator, transform);
 
             _hfsm = new CharacterHFSM(
@@ -80,6 +82,12 @@ namespace ParkourController.Core
             inputReader.SetPaused(paused);
         }
 
+        public void EmitCameraTrauma(float trauma)
+        {
+            if (trauma <= 0.001f) return;
+            CameraTraumaRequested?.Invoke(Mathf.Clamp01(trauma));
+        }
+
         private void HandlePauseStateChanged(bool paused)
         {
             SetPaused(paused);
@@ -101,6 +109,10 @@ namespace ParkourController.Core
                 Context.IsJumpApexEligible = true;
                 Context.JumpTakeoffY = transform.position.y;
                 Context.PeakJumpHeight = 0f;
+                Context.PeakDownwardSpeed = 0f;
+                Context.ActiveLandingTier = LandingImpactTier.None;
+                Context.LandingRecoveryTimer = 0f;
+                Context.IsLandingRecoveryLocked = false;
                 _hfsm.ForceAirborneFall();
             }
         }
@@ -130,7 +142,7 @@ namespace ParkourController.Core
             CameraWarpRequested?.Invoke(delta, hardCameraCut);
         }
 
-        private void OnDisable()
+        private void OnDestroy()
         {
             if (inputReader != null)
             {
@@ -138,6 +150,7 @@ namespace ParkourController.Core
             }
 
             CameraWarpRequested = null;
+            CameraTraumaRequested = null;
         }
 
         private void ValidateReferences()

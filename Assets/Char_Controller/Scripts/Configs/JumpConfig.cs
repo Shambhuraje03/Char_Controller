@@ -36,6 +36,20 @@ namespace ParkourController.Configs
         [Min(0.01f)] public float overheadExtraLookahead = 0.05f;
         [Range(0.01f, 0.08f)] public float overheadMaxNudgeStep = 0.08f;
 
+        [Header("Landing Impact Tiers (Calibrated to -46.25 m/s^2 Fall Gravity)")]
+        [Min(1f)] public float softLandMinSpeed = 4.0f;          // Minimum drop speed to register a SoftLand event
+        [Min(5f)] public float softLandMaxSpeed = 16.4f;         // < 16.4 m/s (< 3.0 m drop, includes 13.48 m/s full jump)
+        [Min(10f)] public float hardLandMinSpeed = 23.4f;        // >= 23.4 m/s (~6.0 m drop without roll)
+        [Min(15f)] public float mandatoryHardLandSpeed = 27.9f;  // >= 27.9 m/s (~8.5 m drop; cannot roll in Stage 3)
+        [Min(20f)] public float traumaMaxSpeed = 30.4f;          // ~10.0 m drop -> trauma^2 scales smoothly to 0.99
+
+        [Header("Landing Recovery Durations & Locks")]
+        [Min(0.05f)] public float softLandVisualDuration = 0.12f;
+        [Min(0.05f)] public float heavyStumbleDuration = 0.25f;
+        [Range(0.1f, 0.9f)] public float heavyStumbleSpeedRetention = 0.40f; // 40% planar speed retention
+        [Min(0.10f)] public float hardLandDuration = 0.60f;                  // 0.50-0.65 s root-locked recovery
+        [Range(0.5f, 1.0f)] public float hardLandUnlockNormalizedTime = 0.75f; // CanExit = false until 75% (0.45 s)
+
         public float PrimaryJumpVelocity { get; private set; }
         public float BaseGravity { get; private set; }
         public float ApexVelocityThreshold { get; private set; }

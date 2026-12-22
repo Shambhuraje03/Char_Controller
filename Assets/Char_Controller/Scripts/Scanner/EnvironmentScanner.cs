@@ -10,6 +10,7 @@ namespace ParkourController.Scanner
         private const int HitBufferSize = 8;
         private const float SphereOriginClearance = 0.15f;
         private const float CenterRayOriginHeight = 0.25f;
+        private const float MinSteepProbeDepth = 0.70f; // Reaches 80-deg slopes cleanly
 
         private static readonly Vector3[] CrownUnitDirs = new Vector3[8];
 
@@ -68,7 +69,7 @@ namespace ParkourController.Scanner
             float contactTol = _locomotionConfig.groundContactTolerance + _cc.skinWidth;
 
             float descendingExtra = Mathf.Max(0f, -_context.PlatformDisplacementDelta.y);
-            float probeDepth = _locomotionConfig.snapToGroundMaxDist + descendingExtra;
+            float probeDepth = Mathf.Max(_locomotionConfig.snapToGroundMaxDist + descendingExtra, MinSteepProbeDepth);
 
             Vector3 rootPos = transform.position;
             float sphereRadius = _cc.radius * _locomotionConfig.sphereCastRadiusRatio;
@@ -132,6 +133,7 @@ namespace ParkourController.Scanner
             _context.HasWalkableGround = false;
             _context.HasSteepContact = false;
             _context.GroundGap = float.MaxValue;
+            _context.SteepPerpGap = float.MaxValue;
             _context.GroundCollider = null;
             _context.SteepNormal = Vector3.zero;
 
@@ -161,11 +163,15 @@ namespace ParkourController.Scanner
             }
             else
             {
+                Vector3 bottomHemiCenter = rootPos + Vector3.up * _cc.radius;
+
                 if (sphereHitValid && bestSphereHit.normal.y > 0.01f && bestSphereHit.normal.y < minGroundDot)
                 {
                     _context.HasSteepContact = true;
                     _context.SteepNormal = bestSphereHit.normal;
                     _context.GroundGap = Mathf.Max(0f, _context.SphereGroundGap);
+                    _context.SteepPerpGap = Mathf.Max(0f,
+                        Vector3.Dot(bottomHemiCenter - bestSphereHit.point, bestSphereHit.normal) - _cc.radius);
                     _context.GroundCollider = bestSphereHit.collider;
                 }
                 else if (centerHitValid && bestCenterHit.normal.y > 0.01f && bestCenterHit.normal.y < minGroundDot)
@@ -173,6 +179,8 @@ namespace ParkourController.Scanner
                     _context.HasSteepContact = true;
                     _context.SteepNormal = bestCenterHit.normal;
                     _context.GroundGap = Mathf.Max(0f, _context.CenterGroundGap);
+                    _context.SteepPerpGap = Mathf.Max(0f,
+                        Vector3.Dot(bottomHemiCenter - bestCenterHit.point, bestCenterHit.normal) - _cc.radius);
                     _context.GroundCollider = bestCenterHit.collider;
                 }
 
@@ -196,7 +204,6 @@ namespace ParkourController.Scanner
 
             if (_jumpConfig == null) return;
 
-            // Evaluate while ascending airborne, or on takeoff frame if standing directly under a low lip
             bool risingAirborne = !_context.IsGrounded && _context.VerticalVelocity > 0.05f;
             bool imminentJump = _context.IsGrounded && _context.JumpBufferTimer > 0f;
             if (!risingAirborne && !imminentJump) return;
@@ -210,10 +217,9 @@ namespace ParkourController.Scanner
 
             Vector3 rootPos = transform.position;
             float rCap = _cc.radius;
-            float rInner = rCap * _jumpConfig.overheadInnerRadiusRatio; // 0.14 m for R = 0.35 m
+            float rInner = rCap * _jumpConfig.overheadInnerRadiusRatio;
             Vector3 topHemiCenter = rootPos + Vector3.up * Mathf.Max(rCap, _cc.height - rCap);
 
-            // 1. Central inner core SphereCast up to crown + lookahead
             float innerCastDist = (rCap - rInner) + lookahead;
             bool innerHit = TrySphereCastSolid(
                 topHemiCenter,
@@ -231,7 +237,6 @@ namespace ParkourController.Scanner
                 ParkourDebugDraw.Line(topHemiCenter, topHemiCenter + Vector3.up * (rCap + lookahead), innerColor);
             }
 
-            // 2. 8-Ray outer crown spaced every 45 deg around perimeter at rCap
             float outerCastDist = rCap + lookahead;
             int hitCount = 0;
             Vector3 sumHitDirs = Vector3.zero;
@@ -265,13 +270,11 @@ namespace ParkourController.Scanner
 
             _context.OverheadOuterHitCount = hitCount;
 
-            // 3. Corner-Only Classification: !innerHit AND 1..3 contiguous outer rays hit
             if (innerHit || hitCount < 1 || hitCount > 3 || sumHitDirs.sqrMagnitude < 1e-4f)
             {
                 return;
             }
 
-            // On a circular 8-ray ring, 1..3 hits are contiguous iff there is exactly 1 hit->miss transition
             int contiguousRuns = 0;
             for (int i = 0; i < 8; i++)
             {
@@ -283,7 +286,6 @@ namespace ParkourController.Scanner
 
             if (contiguousRuns != 1) return;
 
-            // 4. Validated horizontal escape nudge via CapsuleCast (prevents clipping into adjacent walls)
             Vector3 escapeDir = (-sumHitDirs).normalized;
             float desiredNudge = Mathf.Min(_jumpConfig.overheadMaxNudgeStep, 0.08f);
             float castRadius = Mathf.Max(0.05f, rCap - 0.01f);

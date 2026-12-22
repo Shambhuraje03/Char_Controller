@@ -86,6 +86,11 @@ namespace ParkourController.DebugTools
                .Append(" | airJmp=").AppendInt(ctx.AirJumpsRemaining, _digitScratch)
                .Append(" | nudge=").AppendBool(ctx.OverheadCornerNudgeActive).Append('\n');
 
+            _sb.Append("LAND   : tier=").Append(GetLandingTierLabel(ctx.LastLandingTier))
+               .Append(" | spd=").AppendFloat2(ctx.LastLandingImpactSpeed, _digitScratch)
+               .Append(" | trm2=").AppendFloat2(ctx.LastLandingTraumaSquared, _digitScratch)
+               .Append(" | lock=").AppendBool(ctx.IsLandingRecoveryLocked).Append('\n');
+
             _sb.Append("EXTVEL : (").AppendFloat2(ctx.ExternalVelocity.x, _digitScratch)
                .Append(", ").AppendFloat2(ctx.ExternalVelocity.y, _digitScratch)
                .Append(", ").AppendFloat2(ctx.ExternalVelocity.z, _digitScratch).Append(")\n");
@@ -98,6 +103,10 @@ namespace ParkourController.DebugTools
             _sb.Append("SLOPE  : angle=").AppendFloat2(ctx.SlopeAngle, _digitScratch)
                .Append(" deg | n.y=").AppendFloat2(ctx.GroundNormal.y, _digitScratch)
                .Append(" | stepOff=").AppendFloat3(cc != null ? cc.stepOffset : 0f, _digitScratch).Append('\n');
+
+            _sb.Append("STEEP  : slide=").AppendBool(ctx.IsSteepSlopeSliding)
+               .Append(" | spd=").AppendFloat2(ctx.SteepSlideSpeed, _digitScratch)
+               .Append(" | airLock=").AppendFloat2(ctx.AirControlLockTimer, _digitScratch).Append("s\n");
 
             _sb.Append("WATER  : S=").AppendFloat2(ctx.Submergence, _digitScratch)
                .Append(" | camUnder=").AppendBool(ctx.IsCameraUnderwater).Append('\n');
@@ -128,6 +137,17 @@ namespace ParkourController.DebugTools
             int len = Mathf.Min(_sb.Length, BufferCapacity);
             _sb.CopyTo(0, _charBuffer, 0, len);
             hudText.SetCharArray(_charBuffer, 0, len);
+        }
+
+        private static string GetLandingTierLabel(LandingImpactTier tier)
+        {
+            switch (tier)
+            {
+                case LandingImpactTier.SoftLand: return "Soft";
+                case LandingImpactTier.HeavyStumble: return "Stumble";
+                case LandingImpactTier.HardLand: return "Hard";
+                default: return "None";
+            }
         }
 
         private static void AppendBar(StringBuilder sb, float current, float max, char[] scratch)

@@ -5,22 +5,43 @@ namespace ParkourController.Configs
     [CreateAssetMenu(fileName = "LocomotionConfig", menuName = "Parkour/Configs/Locomotion Config")]
     public sealed class LocomotionConfig : ScriptableObject
     {
-        [Header("Capsule Metrics (Standing 1.80 m)")]
+        [Header("Capsule Metrics (Standing 1.80 m -> Crouch/Slide 0.90 m)")]
         public float standingHeight = 1.80f;
+        public float crouchHeight = 0.90f;
         public float capsuleRadius = 0.35f;
         public float baseStepOffset = 0.35f;
+        public float slideStepOffset = 0.010f;
         public float minStepOffset = 0.001f;
+        [Range(85f, 90f)] public float controllerSlopeLimit = 88f;
 
         [Header("Ground Speeds (m/s)")]
         [Min(0.1f)] public float walkSpeed = 2.2f;
+        [Min(0.1f)] public float crouchSpeed = 2.6f;
         [Min(0.1f)] public float runSpeed = 5.5f;
         [Min(0.1f)] public float sprintSpeed = 8.5f;
         [Range(0.1f, 0.9f)] public float analogWalkThreshold = 0.55f;
 
         [Header("Acceleration & Braking (m/s^2)")]
         [Min(1f)] public float groundAcceleration = 32f;
+        [Min(1f)] public float crouchAcceleration = 20f;
         [Min(1f)] public float groundDeceleration = 26f;
         [Min(0.5f)] public float airAcceleration = 10f;
+
+        [Header("Slide Momentum & Downhill Gravity")]
+        [Min(1f)] public float slideMinEntrySpeed = 5.2f;      // Minimum planar speed to trigger Slide from Crouch press
+        [Min(0f)] public float slideEntryBoost = 2.5f;         // Forward impulse added on slide entry
+        [Min(2f)] public float slideMinLaunchSpeed = 9.5f;     // Floor speed on entry so slides clear 5 m tunnels
+        [Min(4f)] public float slideMaxSpeed = 14.0f;          // Cap on downhill slope slide acceleration
+        [Min(1f)] public float slideFlatDeceleration = 11.0f;  // Flat damping (< 25 * sin(35 deg) = 14.34 so 35-deg hills accelerate)
+        [Min(0.5f)] public float slideExitSpeed = 2.4f;        // Speed below which Slide exits to Standing or Crouch
+        [Min(0.05f)] public float slideMinDuration = 0.20f;    // Brief commitment window before speed-exit triggers
+        [Min(0f)] public float slideCooldown = 0.35f;         // Prevents rapid re-slide spam
+        [Min(10f)] public float slideSteerRate = 65f;          // Mild lateral steering deg/s during slide
+
+        [Header("Posture Camera Target Height")]
+        public float standingCameraTargetY = 1.45f;
+        public float crouchCameraTargetY = 0.75f;
+        [Min(1f)] public float cameraTargetLerpSpeed = 12f;
 
         [Header("Speed-Scaled Yaw Turn Rate (deg/s vs. m/s)")]
         public AnimationCurve yawTurnRateBySpeed;
@@ -31,8 +52,8 @@ namespace ParkourController.Configs
         [Range(0.1f, 0.9f)] public float wallPushSpeedRatio = 0.35f;
 
         [Header("ExternalVelocity Exponential Decay (1/s)")]
-        [Min(0.1f)] public float externalGroundDecay = 10.0f; // Half-life 0.069s; 12 m/s travels ~1.20 m
-        [Min(0.1f)] public float externalAirDecay = 1.5f;     // Half-life 0.462s
+        [Min(0.1f)] public float externalGroundDecay = 10.0f;
+        [Min(0.1f)] public float externalAirDecay = 1.5f;
 
         [Header("Dual-Probe Grounding & SnapToGround")]
         [Range(0.5f, 0.95f)] public float sphereCastRadiusRatio = 0.85f;
@@ -42,9 +63,20 @@ namespace ParkourController.Configs
         [Min(0.005f)] public float snapToGroundGraceTime = 0.02f;
         [Min(0.01f)] public float jumpSnapSuppressTime = 0.06f;
 
+        [Header("Steep-Slope Sliding & Normal-Biased Kick-Off Jump")]
+        [Range(0.0f, 0.5f)] public float steepSlideFriction = 0.15f;
+        [Min(2f)] public float steepSlideMaxSpeed = 16.0f;
+        [Min(0.5f)] public float steepSlideLateralSpeed = 3.8f;
+        [Min(1f)] public float steepSlideLateralAccel = 14.0f;
+        [Min(0.02f)] public float steepContactTolerance = 0.08f;
+        [Range(0.5f, 0.95f)] public float steepKickOffNormalWeight = 0.75f;
+        [Range(0.05f, 0.5f)] public float steepKickOffUpWeight = 0.25f;
+        [Range(0.5f, 1.1f)] public float steepKickOffSpeedRatio = 0.85f;
+        [Min(0.05f)] public float steepKickOffAirLockDuration = 0.22f;
+
         [Header("Edge Slide-Off & Acute Wall Crease")]
         [Min(0.5f)] public float edgeSlidePushSpeed = 3.5f;
-        [Range(-0.5f, 0.2f)] public float acuteCreaseDotThreshold = 0.05f; // <= ~87-90 deg interior corner
+        [Range(-0.5f, 0.2f)] public float acuteCreaseDotThreshold = 0.05f;
 
         [Header("Slope Bounds & Baseline Gravity")]
         [Range(15f, 75f)] public float maxGroundAngle = 45f;
