@@ -70,6 +70,11 @@ namespace ParkourController.DebugTools
                .Append(" | clmb=").AppendBool(ctx.IsClimbActive)
                .Append(" | zero3=").AppendBool(ctx.IsInputZeroFor3Frames).Append('\n');
 
+            _sb.Append("WDIR   : (").AppendFloat2(ctx.WorldMoveDir.x, _digitScratch)
+               .Append(", ").AppendFloat2(ctx.WorldMoveDir.y, _digitScratch)
+               .Append(", ").AppendFloat2(ctx.WorldMoveDir.z, _digitScratch)
+               .Append(") | mag=").AppendFloat2(ctx.WorldMoveDir.magnitude, _digitScratch).Append('\n');
+
             _sb.Append("PLANAR : speed=").AppendFloat2(ctx.ActualPlanarSpeed, _digitScratch)
                .Append(" m/s | wallPush=").AppendBool(ctx.IsRunningIntoWall).Append('\n');
 

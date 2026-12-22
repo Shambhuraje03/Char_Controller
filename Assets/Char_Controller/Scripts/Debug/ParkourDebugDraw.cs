@@ -153,6 +153,11 @@ namespace ParkourController.DebugTools
             Ray(basePos + Vector3.up * 0.40f, root.forward, 1.25f, DebugProbeColors.Trace1Wall);
             Vector3 normal = facade.Context != null ? facade.Context.GroundNormal : Vector3.up;
             Ray(basePos, normal, 0.75f, DebugProbeColors.GroundWalkable);
+
+            if (facade.Context != null && facade.Context.WorldMoveDir.sqrMagnitude > 0.001f)
+            {
+                Ray(basePos + Vector3.up * 0.95f, facade.Context.WorldMoveDir, 1.5f, DebugProbeColors.Trace2Lip);
+            }
         }
 
         private void EnsureGLMaterial()

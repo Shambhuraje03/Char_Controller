@@ -20,6 +20,9 @@ namespace ParkourController.Input
         [Header("Cursor Policy")]
         [SerializeField] private bool lockCursorOnStart = true;
 
+        [Header("Camera Projection")]
+        [SerializeField] private Transform cameraTransform;
+
         private const float ZeroInputSqrThreshold = 0.0025f; // 0.05^2 deadband for 3-frame Stop history
 
         private ParkourInputActions _controls;
@@ -40,6 +43,11 @@ namespace ParkourController.Input
             _controls = new ParkourInputActions();
             _controls.Gameplay.SetCallbacks(this);
             _controls.UI.SetCallbacks(this);
+
+            if (cameraTransform == null && UnityEngine.Camera.main != null)
+            {
+                cameraTransform = UnityEngine.Camera.main.transform;
+            }
 
             IsInitialized = true;
 
@@ -111,6 +119,8 @@ namespace ParkourController.Input
                 _context.InputHistory[2].sqrMagnitude < ZeroInputSqrThreshold;
 
             _context.IsInputZeroFor3Frames = allThreeZero;
+
+            ProjectCameraRelativeMovement();
 
             // 2. Auto-cancel Sprint toggle when planar input zeroes across the 3-frame buffer
             if (sprintMode == InputHoldMode.Toggle && _context.SprintToggleActive && allThreeZero)
@@ -243,6 +253,48 @@ namespace ParkourController.Input
             _context.CoyoteTimer = 0f;
             _context.JumpBufferTimer = 0f;
             _context.RollBufferTimer = 0f;
+        }
+
+        private void ProjectCameraRelativeMovement()
+        {
+            if (_context.RawMoveInput.sqrMagnitude < 1e-6f)
+            {
+                _context.WorldMoveDir = Vector3.zero;
+                return;
+            }
+
+            if (cameraTransform == null && UnityEngine.Camera.main != null)
+            {
+                cameraTransform = UnityEngine.Camera.main.transform;
+            }
+
+            Vector3 groundNormal = _context.GroundNormal.sqrMagnitude > 0.001f
+                ? _context.GroundNormal.normalized
+                : Vector3.up;
+
+            Vector3 camForward = cameraTransform != null ? cameraTransform.forward : Vector3.forward;
+            Vector3 projForward = Vector3.ProjectOnPlane(camForward, groundNormal);
+
+            // Vertical pitch-gimbal singularity fallback (±85°–90° look up/down)
+            if (projForward.sqrMagnitude < 0.01f && cameraTransform != null)
+            {
+                Vector3 fallbackAxis = Vector3.Dot(camForward, groundNormal) < 0f
+                    ? cameraTransform.up
+                    : -cameraTransform.up;
+                projForward = Vector3.ProjectOnPlane(fallbackAxis, groundNormal);
+            }
+
+            if (projForward.sqrMagnitude < 1e-6f)
+            {
+                projForward = Vector3.ProjectOnPlane(Vector3.forward, groundNormal);
+            }
+
+            projForward.Normalize();
+            Vector3 projRight = Vector3.Cross(groundNormal, projForward).normalized;
+
+            Vector3 worldDir = projRight * _context.RawMoveInput.x + projForward * _context.RawMoveInput.y;
+            float mag = worldDir.magnitude;
+            _context.WorldMoveDir = mag > 1f ? (worldDir / mag) : worldDir;
         }
 
         private void TrackActiveDevice(InputAction.CallbackContext ctx)
