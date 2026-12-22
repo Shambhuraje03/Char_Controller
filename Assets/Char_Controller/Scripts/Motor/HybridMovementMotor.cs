@@ -62,16 +62,22 @@ namespace ParkourController.Motor
             float dt = _context.DeltaTime;
             if (dt <= 1e-5f) return;
 
-            // 1. Evaluate Dual-Probe Grounding + SnapToGround() before velocity integration
+            // 1. Evaluate Dual-Probe Grounding + SnapToGround()
             bool groundedForTick = EvaluateGroundingAndSnap(dt, out float snapDownDeltaY);
 
-            // 2. Planar Walk / Run / Sprint velocity integration
+            // 2. Consume Jump / Double Jump triggers (sets groundedForTick = false on takeoff)
+            bool launchedJumpThisTick = EvaluateJumpAndDoubleJump(dt, ref groundedForTick, ref snapDownDeltaY);
+
+            // 3. Dynamically clamp cc.stepOffset by Grounded vs. Airborne posture (strictly >= 0.001f)
+            UpdatePostureStepOffset(groundedForTick);
+
+            // 4. Planar Walk / Run / Sprint velocity integration (with DoubleJump redirect boost)
             UpdatePlanarVelocity(dt, groundedForTick);
 
-            // 3. Speed-scaled yaw rotation (Free-Run vs. StrafeLockOn)
+            // 5. Speed-scaled yaw rotation (boosted to 360 deg/s for 0.15s on DoubleJump)
             UpdateYawRotation(dt, groundedForTick);
 
-            // 4. ExternalVelocity exponential decay (frame-rate independent)
+            // 6. ExternalVelocity exponential decay (frame-rate independent)
             Vector3 externalDisp = _context.ExternalVelocity * dt;
             float decayK = groundedForTick
                 ? _locomotionConfig.externalGroundDecay
@@ -83,22 +89,28 @@ namespace ParkourController.Motor
                 _context.ExternalVelocity = Vector3.zero;
             }
 
-            // 5. Build displacement: slope projection, static slope-creep cancellation, or airborne gravity
+            // 7. Build displacement: Ground slope projection OR 4-Phase Velocity Verlet jump/fall
             Vector3 moveDisp = BuildPrimaryDisplacement(dt, groundedForTick, snapDownDeltaY);
 
-            // 6. Platform edge-floating slide-off when half-off a ledge lip
+            // 8. Platform edge-floating slide-off when half-off a ledge lip
             Vector3 edgeSlideDisp = ComputeEdgeFloatingSlideOff(dt, groundedForTick);
 
-            // 7. Combine total displacement and apply Acute Concave Wall-Crease projection
+            // 9. 3D Overhead Corner Correction nudge folded into the single frame Move()
+            Vector3 overheadNudgeDisp = (!groundedForTick && _context.VerticalVelocity > 0f && _context.OverheadCornerNudgeActive)
+                ? _context.OverheadNudgeDisplacement
+                : Vector3.zero;
+
+            // 10. Combine total displacement and apply Acute Concave Wall-Crease projection
             Vector3 totalDisplacement =
                 moveDisp +
                 edgeSlideDisp +
+                overheadNudgeDisp +
                 _context.PlatformDisplacementDelta +
                 externalDisp;
 
             totalDisplacement = ApplyAcuteWallCreaseProjection(totalDisplacement);
 
-            // 8. Execute Single-Move()-Per-Tick Invariant
+            // 11. Execute Single-Move()-Per-Tick Invariant
             _hadWalkableCollisionHit = false;
             _collisionWalkableNormal = Vector3.up;
 
@@ -113,13 +125,18 @@ namespace ParkourController.Motor
                 _context.LastCollisionFlags = CollisionFlags.None;
             }
 
-            // 9. Ceiling head-bonk clamp
+            // 12. Solid ceiling head-bonk clamp (retain velocity during active corner-only nudge)
             if ((_context.LastCollisionFlags & CollisionFlags.Above) != 0 && _context.VerticalVelocity > 0f)
             {
-                _context.VerticalVelocity = 0f;
+                if (!_context.OverheadCornerNudgeActive || _context.OverheadInnerHit)
+                {
+                    _context.VerticalVelocity = 0f;
+                    _context.Velocity.y = 0f;
+                    _context.IsJumpApexEligible = false;
+                }
             }
 
-            // 10. Platform-relative post-collision velocity readback
+            // 13. Platform-relative post-collision velocity readback
             Vector3 actualWorldDisp = transform.position - prevPos - _context.PlatformDisplacementDelta;
             Vector3 actualVel = actualWorldDisp / dt;
             _context.ActualVelocity = actualVel;
@@ -130,10 +147,10 @@ namespace ParkourController.Motor
                 (_context.ActualPlanarSpeed < _locomotionConfig.pivotMinSpeed * _locomotionConfig.wallPushSpeedRatio) &&
                 ((_context.LastCollisionFlags & CollisionFlags.Sides) != 0);
 
-            // 11. Finalize post-move grounding timers & coyote window
-            FinalizePostMoveGrounding(dt, groundedForTick);
+            // 14. Finalize post-move grounding, coyote window, peak jump height, and air-jump refill
+            FinalizePostMoveGrounding(dt, groundedForTick, launchedJumpThisTick);
 
-            // 12. Update telemetry state label
+            // 15. Update telemetry state label
             UpdateStateLabel();
         }
 
@@ -177,6 +194,81 @@ namespace ParkourController.Motor
             return false;
         }
 
+        private bool EvaluateJumpAndDoubleJump(float dt, ref bool groundedForTick, ref float snapDownDeltaY)
+        {
+            if (_context.DoubleJumpYawBoostTimer > 0f)
+            {
+                _context.DoubleJumpYawBoostTimer = Mathf.Max(0f, _context.DoubleJumpYawBoostTimer - dt);
+            }
+
+            if (_jumpConfig == null || _context.JumpBufferTimer <= 0f)
+            {
+                return false;
+            }
+
+            // 1. Primary Jump (Grounded or within Coyote Window)
+            bool canPrimaryJump =
+                (groundedForTick || _context.CoyoteTimer > 0f) &&
+                _context.TimeSinceLastJump > _locomotionConfig.jumpSnapSuppressTime;
+
+            if (canPrimaryJump)
+            {
+                _context.VerticalVelocity = _jumpConfig.PrimaryJumpVelocity;
+                _context.Velocity.y = _context.VerticalVelocity;
+                _context.JumpBufferTimer = 0f;
+                _context.CoyoteTimer = 0f;
+                _context.TimeSinceLastJump = 0f;
+                _context.IsJumpApexEligible = true;
+                _context.IsDoubleJumping = false;
+                _context.AirJumpsRemaining = _jumpConfig.maxAirJumps;
+                _context.JumpTakeoffY = transform.position.y;
+                _context.PeakJumpHeight = 0f;
+                _context.SnappedToGroundThisTick = false;
+
+                groundedForTick = false;
+                snapDownDeltaY = 0f;
+                return true;
+            }
+
+            // 2. Double Jump (Clean parabolic velocity reset + 0.15s 360 deg/s mid-air redirect)
+            bool canDoubleJump =
+                !groundedForTick &&
+                _context.CoyoteTimer <= 0f &&
+                _context.AirJumpsRemaining > 0 &&
+                _context.TimeSinceLastJump > _jumpConfig.doubleJumpLockoutAfterJump;
+
+            if (canDoubleJump)
+            {
+                _context.AirJumpsRemaining--;
+                _context.VerticalVelocity = _jumpConfig.DoubleJumpVelocity;
+                _context.Velocity.y = _context.VerticalVelocity;
+                _context.JumpBufferTimer = 0f;
+                _context.TimeSinceLastJump = 0f;
+                _context.IsJumpApexEligible = true;
+                _context.IsDoubleJumping = true;
+                _context.DoubleJumpYawBoostTimer = _jumpConfig.doubleJumpYawBoostDuration;
+                _context.JumpTakeoffY = transform.position.y;
+                _context.PeakJumpHeight = 0f;
+                _context.PeakDownwardSpeed = 0f;
+                return true;
+            }
+
+            return false;
+        }
+
+        private void UpdatePostureStepOffset(bool groundedForTick)
+        {
+            float minStep = Mathf.Max(0.001f, _locomotionConfig.minStepOffset);
+            if (!groundedForTick)
+            {
+                _cc.stepOffset = Mathf.Max(minStep, 0.010f);
+                return;
+            }
+
+            float maxSafeStep = Mathf.Max(minStep, _cc.height - 2f * _cc.radius - _cc.skinWidth);
+            _cc.stepOffset = Mathf.Clamp(_locomotionConfig.baseStepOffset, minStep, maxSafeStep);
+        }
+
         private void UpdatePlanarVelocity(float dt, bool groundedForTick)
         {
             Vector3 desiredDir = _context.WorldMoveDir;
@@ -192,9 +284,13 @@ namespace ParkourController.Motor
             }
 
             Vector3 currentPlanarVel = new Vector3(_context.Velocity.x, 0f, _context.Velocity.z);
+            float airAccel = (_context.DoubleJumpYawBoostTimer > 0f && _jumpConfig != null)
+                ? _jumpConfig.doubleJumpAirAccelBoost
+                : _locomotionConfig.airAcceleration;
+
             float accel = targetPlanarVel.sqrMagnitude > 1e-4f
-                ? (groundedForTick ? _locomotionConfig.groundAcceleration : _locomotionConfig.airAcceleration)
-                : (groundedForTick ? _locomotionConfig.groundDeceleration : _locomotionConfig.airAcceleration * 0.5f);
+                ? (groundedForTick ? _locomotionConfig.groundAcceleration : airAccel)
+                : (groundedForTick ? _locomotionConfig.groundDeceleration : airAccel * 0.5f);
 
             Vector3 nextPlanarVel = Vector3.MoveTowards(currentPlanarVel, targetPlanarVel, accel * dt);
 
@@ -253,8 +349,17 @@ namespace ParkourController.Motor
 
             targetForward.Normalize();
 
-            float speedForCurve = Mathf.Max(_context.ActualPlanarSpeed, _context.PlanarSpeed * 0.5f);
-            float maxYawRate = _locomotionConfig.EvaluateYawTurnRate(speedForCurve, groundedForTick);
+            float maxYawRate;
+            if (!groundedForTick && _context.DoubleJumpYawBoostTimer > 0f && _jumpConfig != null)
+            {
+                maxYawRate = _jumpConfig.doubleJumpYawBoostRate;
+            }
+            else
+            {
+                float speedForCurve = Mathf.Max(_context.ActualPlanarSpeed, _context.PlanarSpeed * 0.5f);
+                maxYawRate = _locomotionConfig.EvaluateYawTurnRate(speedForCurve, groundedForTick);
+            }
+
             _context.CurrentYawTurnRate = maxYawRate;
 
             Quaternion targetRot = Quaternion.LookRotation(targetForward, Vector3.up);
@@ -267,6 +372,8 @@ namespace ParkourController.Motor
 
             if (groundedForTick)
             {
+                _context.JumpPhaseLabel = "None";
+
                 Vector3 groundNormal = _context.GroundNormal.sqrMagnitude > 0.001f
                     ? _context.GroundNormal.normalized
                     : Vector3.up;
@@ -279,8 +386,6 @@ namespace ParkourController.Motor
 
                 if (isStaticOnSlope)
                 {
-                    // Static Slope-Creep Cancellation: return Vector3.zero so PhysX CharacterController
-                    // neither slides downhill nor runs an uphill horizontal step-up sweep.
                     _context.Velocity.x = 0f;
                     _context.Velocity.z = 0f;
                     _context.PlanarSpeed = 0f;
@@ -290,7 +395,6 @@ namespace ParkourController.Motor
                     return Vector3.zero;
                 }
 
-                // Moving on walkable ground: project planar velocity along slope tangent
                 Vector3 slopeVel = Vector3.ProjectOnPlane(planarVel, groundNormal);
                 if (slopeVel.sqrMagnitude > 1e-6f)
                 {
@@ -301,7 +405,6 @@ namespace ParkourController.Motor
                     ? snapDownDeltaY
                     : _locomotionConfig.groundedStickVelocity * dt;
 
-                // Keep VerticalVelocity at 0 while grounded so uphill slopeVel.y never trips airborne guards
                 _context.VerticalVelocity = 0f;
                 _context.Velocity.y = slopeVel.y;
                 _context.VerticalDisplacementY = slopeVel.y * dt + stickY;
@@ -310,11 +413,12 @@ namespace ParkourController.Motor
             }
             else
             {
-                // Airborne baseline Verlet gravity (upgraded to 4-phase Jump/Fall in Step 9)
+                // 4-Phase Stylized Gravity + Simplified Velocity Verlet (framerate-invariant peak heights)
+                float currentGravity = EvaluateFourPhaseGravity();
+                float terminalVel = _jumpConfig != null ? _jumpConfig.terminalVelocity : _locomotionConfig.terminalVelocity;
+
                 float prevVelY = _context.VerticalVelocity;
-                _context.VerticalVelocity = Mathf.Max(
-                    _locomotionConfig.terminalVelocity,
-                    prevVelY + _locomotionConfig.baselineGravity * dt);
+                _context.VerticalVelocity = Mathf.Max(terminalVel, prevVelY + currentGravity * dt);
                 _context.VerticalDisplacementY = 0.5f * (prevVelY + _context.VerticalVelocity) * dt;
                 _context.Velocity.y = _context.VerticalVelocity;
 
@@ -322,10 +426,48 @@ namespace ParkourController.Motor
             }
         }
 
+        private float EvaluateFourPhaseGravity()
+        {
+            if (_jumpConfig == null)
+            {
+                _context.JumpPhaseLabel = "Fall";
+                return _locomotionConfig.baselineGravity;
+            }
+
+            float baseG = _jumpConfig.BaseGravity;
+            float vy = _context.VerticalVelocity;
+            float apexV = _jumpConfig.ApexVelocityThreshold;
+
+            // Phase 2: Apex Hang (0.55x inside |v_y| <= v_apex for jumps/jump-pads)
+            if (_context.IsJumpApexEligible && Mathf.Abs(vy) <= apexV)
+            {
+                _context.JumpPhaseLabel = "Apex";
+                return baseG * _jumpConfig.apexHangGravityMultiplier;
+            }
+
+            if (vy > 0f)
+            {
+                // Phase 4: Variable Short Hop (2.80x when rising after Jump released)
+                if (!_context.JumpHeld)
+                {
+                    _context.JumpPhaseLabel = "ShortHop";
+                    return baseG * _jumpConfig.shortHopGravityMultiplier;
+                }
+
+                // Phase 1: Standard Ascent (1.00x rising with Jump held)
+                _context.JumpPhaseLabel = "Ascent";
+                return baseG * _jumpConfig.ascentGravityMultiplier;
+            }
+
+            // Phase 3: Faster Fall (1.85x descending)
+            _context.JumpPhaseLabel = "Fall";
+            return baseG * _jumpConfig.fallGravityMultiplier;
+        }
+
         private Vector3 ComputeEdgeFloatingSlideOff(float dt, bool groundedForTick)
         {
             _context.IsEdgeFloating = false;
-            if (groundedForTick) return Vector3.zero;
+            if (groundedForTick || _context.VerticalVelocity > 0f) return Vector3.zero;
 
             float contactTol = _locomotionConfig.groundContactTolerance + _cc.skinWidth;
             bool centerSupportsFeet = _context.CenterGroundHit && _context.CenterGroundGap <= contactTol;
@@ -404,11 +546,13 @@ namespace ParkourController.Motor
             return displacement;
         }
 
-        private void FinalizePostMoveGrounding(float dt, bool groundedBeforeMove)
+        private void FinalizePostMoveGrounding(float dt, bool groundedBeforeMove, bool launchedJumpThisTick)
         {
             bool belowFlag = (_context.LastCollisionFlags & CollisionFlags.Below) != 0;
             bool landedOnWalkable = belowFlag && (_hadWalkableCollisionHit || _context.HasWalkableGround);
-            bool groundedNow = (groundedBeforeMove || landedOnWalkable) && _context.VerticalVelocity <= 0.1f;
+            bool groundedNow = !launchedJumpThisTick &&
+                               (groundedBeforeMove || landedOnWalkable) &&
+                               _context.VerticalVelocity <= 0.1f;
 
             if (!_context.HasWalkableGround && !_hadWalkableCollisionHit)
             {
@@ -426,15 +570,26 @@ namespace ParkourController.Motor
                 }
 
                 _context.TimeSinceLastGrounded = 0f;
-                _context.PeakDownwardSpeed = 0f;
+                _context.IsJumpApexEligible = false;
+                _context.IsDoubleJumping = false;
+                _context.DoubleJumpYawBoostTimer = 0f;
                 if (_jumpConfig != null)
                 {
                     _context.CoyoteTimer = _jumpConfig.coyoteDuration;
+                    _context.AirJumpsRemaining = _jumpConfig.maxAirJumps;
                 }
             }
             else
             {
                 _context.TimeSinceLastGrounded += dt;
+
+                // Track peak height above takeoff point for metric verification
+                float relH = transform.position.y - _context.JumpTakeoffY;
+                if (relH > _context.PeakJumpHeight)
+                {
+                    _context.PeakJumpHeight = relH;
+                }
+
                 if (_context.VerticalVelocity < 0f)
                 {
                     _context.PeakDownwardSpeed = Mathf.Max(_context.PeakDownwardSpeed, -_context.VerticalVelocity);
@@ -446,7 +601,14 @@ namespace ParkourController.Motor
         {
             if (!_context.IsGrounded)
             {
-                _context.ActiveStateLabel = _context.IsEdgeFloating ? "Airborne.EdgeSlide" : "Airborne.Fall";
+                if (_context.VerticalVelocity > 0.05f)
+                {
+                    _context.ActiveStateLabel = _context.IsDoubleJumping ? "Airborne.DoubleJump" : "Airborne.Jump";
+                }
+                else
+                {
+                    _context.ActiveStateLabel = _context.IsEdgeFloating ? "Airborne.EdgeSlide" : "Airborne.Fall";
+                }
                 return;
             }
 

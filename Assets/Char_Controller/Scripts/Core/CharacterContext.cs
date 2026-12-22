@@ -97,6 +97,11 @@ namespace ParkourController.Core
         public bool SnappedToGroundThisTick;
         public bool IsEdgeFloating;
         public bool IsInAcuteCrease;
+        public bool IsJumpApexEligible;
+        public bool IsDoubleJumping;
+        public float DoubleJumpYawBoostTimer;
+        public float JumpTakeoffY;
+        public float PeakJumpHeight;
         public CollisionFlags LastCollisionFlags;
         public float TimeSinceLastGrounded;
         public float TimeSinceLastJump = 999f;
@@ -111,7 +116,7 @@ namespace ParkourController.Core
         public Vector3 PlatformLinearVelocity;
         public float PlatformYawDeltaDeg;
 
-        // 3. Spatial Scanner Snapshots (Dual-Probe Grounding + Parkour + Water)
+        // 3. Spatial Scanner Snapshots (Dual-Probe Grounding + Overhead Nudge + Parkour + Water)
         public bool SphereGroundHit;
         public Vector3 SphereGroundNormal = Vector3.up;
         public Vector3 SphereGroundPoint;
@@ -124,6 +129,11 @@ namespace ParkourController.Core
         public bool HasSteepContact;
         public float GroundGap = float.MaxValue;
         public Collider GroundCollider;
+
+        public bool OverheadInnerHit;
+        public int OverheadOuterHitCount;
+        public bool OverheadCornerNudgeActive;
+        public Vector3 OverheadNudgeDisplacement;
 
         public ParkourCandidateData ParkourCandidate;
         public ScriptableObject ActiveParkourAction;
@@ -152,8 +162,9 @@ namespace ParkourController.Core
         public bool AllowLedgeHandIK;
         public int LastRequestedBaseFullPathHash;
 
-        // Telemetry Label (no runtime allocations)
+        // Telemetry Labels (constant string literals only — zero GC)
         public string ActiveStateLabel = "Boot";
+        public string JumpPhaseLabel = "None";
 
         public void ResetTransientKinematics()
         {
@@ -172,6 +183,11 @@ namespace ParkourController.Core
             SnappedToGroundThisTick = false;
             IsEdgeFloating = false;
             IsInAcuteCrease = false;
+            IsJumpApexEligible = false;
+            IsDoubleJumping = false;
+            DoubleJumpYawBoostTimer = 0f;
+            JumpTakeoffY = 0f;
+            PeakJumpHeight = 0f;
             LastCollisionFlags = CollisionFlags.None;
             TimeSinceLastGrounded = 0f;
             TimeSinceLastJump = 999f;
@@ -190,6 +206,10 @@ namespace ParkourController.Core
             HasSteepContact = false;
             GroundGap = float.MaxValue;
             GroundCollider = null;
+            OverheadInnerHit = false;
+            OverheadOuterHitCount = 0;
+            OverheadCornerNudgeActive = false;
+            OverheadNudgeDisplacement = Vector3.zero;
             ConnectedBody = null;
             ConnectedPlatform = null;
             PlatformDisplacementDelta = Vector3.zero;
@@ -214,6 +234,7 @@ namespace ParkourController.Core
             IsSprintActive = false;
             AimToggleActive = false;
             IsAimActive = false;
+            JumpPhaseLabel = "None";
         }
     }
 }

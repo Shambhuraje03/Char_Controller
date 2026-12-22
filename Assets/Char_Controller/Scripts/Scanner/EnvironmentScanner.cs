@@ -11,12 +11,26 @@ namespace ParkourController.Scanner
         private const float SphereOriginClearance = 0.15f;
         private const float CenterRayOriginHeight = 0.25f;
 
+        private static readonly Vector3[] CrownUnitDirs = new Vector3[8];
+
+        static EnvironmentScanner()
+        {
+            for (int i = 0; i < 8; i++)
+            {
+                float rad = i * 45f * Mathf.Deg2Rad;
+                CrownUnitDirs[i] = new Vector3(Mathf.Cos(rad), 0f, Mathf.Sin(rad));
+            }
+        }
+
         private readonly RaycastHit[] _sphereHits = new RaycastHit[HitBufferSize];
         private readonly RaycastHit[] _centerHits = new RaycastHit[HitBufferSize];
+        private readonly RaycastHit[] _capsuleHits = new RaycastHit[HitBufferSize];
+        private readonly bool[] _crownOuterHits = new bool[8];
 
         private CharacterContext _context;
         private CharacterController _cc;
         private LocomotionConfig _locomotionConfig;
+        private JumpConfig _jumpConfig;
         private ParkourConfig _parkourConfig;
         private FluidFlightConfig _fluidFlightConfig;
 
@@ -26,12 +40,14 @@ namespace ParkourController.Scanner
             CharacterContext context,
             CharacterController cc,
             LocomotionConfig locomotionConfig,
+            JumpConfig jumpConfig,
             ParkourConfig parkourConfig,
             FluidFlightConfig fluidFlightConfig)
         {
             _context = context;
             _cc = cc;
             _locomotionConfig = locomotionConfig;
+            _jumpConfig = jumpConfig;
             _parkourConfig = parkourConfig;
             _fluidFlightConfig = fluidFlightConfig;
             IsInitialized = true;
@@ -42,6 +58,7 @@ namespace ParkourController.Scanner
             if (!IsInitialized || _context == null || _cc == null || _context.IsPaused) return;
 
             ScanDualProbeGround();
+            ScanOverheadCornerNudge();
         }
 
         private void ScanDualProbeGround()
@@ -50,7 +67,6 @@ namespace ParkourController.Scanner
             float minGroundDot = _locomotionConfig.MinGroundDot;
             float contactTol = _locomotionConfig.groundContactTolerance + _cc.skinWidth;
 
-            // Extend probe depth for descending elevators/platforms (wired fully in Step 13)
             float descendingExtra = Mathf.Max(0f, -_context.PlatformDisplacementDelta.y);
             float probeDepth = _locomotionConfig.snapToGroundMaxDist + descendingExtra;
 
@@ -80,7 +96,6 @@ namespace ParkourController.Scanner
                 solidMask,
                 out RaycastHit bestCenterHit);
 
-            // Publish raw dual-probe telemetry
             _context.SphereGroundHit = sphereHitValid;
             if (sphereHitValid)
             {
@@ -110,7 +125,6 @@ namespace ParkourController.Scanner
             }
 
             // 3. Resolve combined walkable vs. steep classification
-            // Center ray overrides interpolated box-edge sphere normals whenever center hits a walkable surface
             bool centerWalkable = centerHitValid && bestCenterHit.normal.y >= minGroundDot;
             bool sphereWalkable = sphereHitValid && bestSphereHit.normal.y >= minGroundDot;
             bool centerNearFeet = centerWalkable && _context.CenterGroundGap <= contactTol;
@@ -130,7 +144,6 @@ namespace ParkourController.Scanner
             }
             else if (sphereWalkable)
             {
-                // Prefer center normal if center also hits the same walkable surface within snap range
                 bool useCenterForSlope = centerWalkable &&
                     Mathf.Abs(_context.CenterGroundGap - _context.SphereGroundGap) <= 0.12f;
 
@@ -148,7 +161,6 @@ namespace ParkourController.Scanner
             }
             else
             {
-                // Check for non-walkable steep slope contact (0.01 < normal.y < minGroundDot)
                 if (sphereHitValid && bestSphereHit.normal.y > 0.01f && bestSphereHit.normal.y < minGroundDot)
                 {
                     _context.HasSteepContact = true;
@@ -167,22 +179,136 @@ namespace ParkourController.Scanner
                 _context.GroundNormal = Vector3.up;
             }
 
-            // Publish slope angle from active surface normal
             Vector3 activeNormal = _context.HasWalkableGround
                 ? _context.GroundNormal
                 : (_context.HasSteepContact ? _context.SteepNormal : Vector3.up);
             _context.SlopeAngle = Vector3.Angle(Vector3.up, activeNormal);
 
-            // 4. Draw color-coded debug vectors (Lime = Walkable, Crimson = Steep)
-            DrawGroundDebugProbes(rootPos, sphereOrigin, sphereCastDist, centerOrigin, centerCastDist);
+            DrawGroundDebugProbes(centerOrigin, centerCastDist);
         }
 
-        private void DrawGroundDebugProbes(
-            Vector3 rootPos,
-            Vector3 sphereOrigin,
-            float sphereCastDist,
-            Vector3 centerOrigin,
-            float centerCastDist)
+        private void ScanOverheadCornerNudge()
+        {
+            _context.OverheadInnerHit = false;
+            _context.OverheadOuterHitCount = 0;
+            _context.OverheadCornerNudgeActive = false;
+            _context.OverheadNudgeDisplacement = Vector3.zero;
+
+            if (_jumpConfig == null) return;
+
+            // Evaluate while ascending airborne, or on takeoff frame if standing directly under a low lip
+            bool risingAirborne = !_context.IsGrounded && _context.VerticalVelocity > 0.05f;
+            bool imminentJump = _context.IsGrounded && _context.JumpBufferTimer > 0f;
+            if (!risingAirborne && !imminentJump) return;
+
+            int solidMask = _parkourConfig.solidEnvironmentMask;
+            float dt = Mathf.Max(_context.DeltaTime, 1e-4f);
+            float projectedVy = risingAirborne ? _context.VerticalVelocity : _jumpConfig.PrimaryJumpVelocity;
+            float lookahead = Mathf.Max(
+                _jumpConfig.overheadMinLookahead,
+                projectedVy * dt + _jumpConfig.overheadExtraLookahead);
+
+            Vector3 rootPos = transform.position;
+            float rCap = _cc.radius;
+            float rInner = rCap * _jumpConfig.overheadInnerRadiusRatio; // 0.14 m for R = 0.35 m
+            Vector3 topHemiCenter = rootPos + Vector3.up * Mathf.Max(rCap, _cc.height - rCap);
+
+            // 1. Central inner core SphereCast up to crown + lookahead
+            float innerCastDist = (rCap - rInner) + lookahead;
+            bool innerHit = TrySphereCastSolid(
+                topHemiCenter,
+                rInner,
+                Vector3.up,
+                innerCastDist,
+                solidMask,
+                out RaycastHit innerHitInfo) && innerHitInfo.normal.y < -0.25f;
+
+            _context.OverheadInnerHit = innerHit;
+
+            if (ParkourDebugDraw.IsDrawingEnabled)
+            {
+                Color innerColor = innerHit ? DebugProbeColors.ClearanceBlocked : DebugProbeColors.OverheadAndDrop;
+                ParkourDebugDraw.Line(topHemiCenter, topHemiCenter + Vector3.up * (rCap + lookahead), innerColor);
+            }
+
+            // 2. 8-Ray outer crown spaced every 45 deg around perimeter at rCap
+            float outerCastDist = rCap + lookahead;
+            int hitCount = 0;
+            Vector3 sumHitDirs = Vector3.zero;
+
+            for (int i = 0; i < 8; i++)
+            {
+                Vector3 radialDir = CrownUnitDirs[i];
+                Vector3 rayOrigin = topHemiCenter + radialDir * rCap;
+
+                bool hit = TryRaycastSolid(
+                    rayOrigin,
+                    Vector3.up,
+                    outerCastDist,
+                    solidMask,
+                    out RaycastHit outerHitInfo) && outerHitInfo.normal.y < -0.25f;
+
+                _crownOuterHits[i] = hit;
+                if (hit)
+                {
+                    hitCount++;
+                    sumHitDirs += radialDir;
+                }
+
+                if (ParkourDebugDraw.IsDrawingEnabled)
+                {
+                    Color rayColor = hit ? DebugProbeColors.ClearanceBlocked : DebugProbeColors.OverheadAndDrop;
+                    float drawLen = hit ? outerHitInfo.distance : outerCastDist;
+                    ParkourDebugDraw.Line(rayOrigin, rayOrigin + Vector3.up * drawLen, rayColor);
+                }
+            }
+
+            _context.OverheadOuterHitCount = hitCount;
+
+            // 3. Corner-Only Classification: !innerHit AND 1..3 contiguous outer rays hit
+            if (innerHit || hitCount < 1 || hitCount > 3 || sumHitDirs.sqrMagnitude < 1e-4f)
+            {
+                return;
+            }
+
+            // On a circular 8-ray ring, 1..3 hits are contiguous iff there is exactly 1 hit->miss transition
+            int contiguousRuns = 0;
+            for (int i = 0; i < 8; i++)
+            {
+                if (_crownOuterHits[i] && !_crownOuterHits[(i + 1) & 7])
+                {
+                    contiguousRuns++;
+                }
+            }
+
+            if (contiguousRuns != 1) return;
+
+            // 4. Validated horizontal escape nudge via CapsuleCast (prevents clipping into adjacent walls)
+            Vector3 escapeDir = (-sumHitDirs).normalized;
+            float desiredNudge = Mathf.Min(_jumpConfig.overheadMaxNudgeStep, 0.08f);
+            float castRadius = Mathf.Max(0.05f, rCap - 0.01f);
+            Vector3 p0 = rootPos + Vector3.up * (rCap + 0.02f);
+            Vector3 p1 = rootPos + Vector3.up * Mathf.Max(rCap + 0.03f, _cc.height - rCap);
+
+            float safeNudge = desiredNudge;
+            if (TryCapsuleCastSolid(p0, p1, castRadius, escapeDir, desiredNudge + _cc.skinWidth, solidMask, out RaycastHit sideHit))
+            {
+                safeNudge = Mathf.Max(0f, sideHit.distance - _cc.skinWidth);
+            }
+
+            if (safeNudge > 0.002f)
+            {
+                _context.OverheadCornerNudgeActive = true;
+                _context.OverheadNudgeDisplacement = escapeDir * safeNudge;
+
+                if (ParkourDebugDraw.IsDrawingEnabled)
+                {
+                    ParkourDebugDraw.Ray(topHemiCenter + Vector3.up * rCap, escapeDir, 0.65f, DebugProbeColors.ClearancePass);
+                }
+            }
+        }
+
+        private void DrawGroundDebugProbes(Vector3 centerOrigin, float centerCastDist)
         {
             if (!ParkourDebugDraw.IsDrawingEnabled) return;
 
@@ -203,7 +329,6 @@ namespace ParkourController.Scanner
                 ParkourDebugDraw.Line(centerOrigin, centerOrigin + Vector3.down * Mathf.Min(centerCastDist, 0.65f), DebugProbeColors.ShortStepAndGrid);
             }
 
-            // Show subtle vertical center ray down to hit point
             if (_context.CenterGroundHit)
             {
                 Color rayColor = _context.CenterGroundNormal.y >= _locomotionConfig.MinGroundDot
@@ -253,6 +378,28 @@ namespace ParkourController.Scanner
             return SelectClosestValidHit(_sphereHits, count, out closestHit);
         }
 
+        public bool TryCapsuleCastSolid(
+            Vector3 point1,
+            Vector3 point2,
+            float radius,
+            Vector3 direction,
+            float maxDistance,
+            int layerMask,
+            out RaycastHit closestHit)
+        {
+            int count = Physics.CapsuleCastNonAlloc(
+                point1,
+                point2,
+                radius,
+                direction,
+                _capsuleHits,
+                maxDistance,
+                layerMask,
+                QueryTriggerInteraction.Ignore);
+
+            return SelectClosestValidHit(_capsuleHits, count, out closestHit);
+        }
+
         private bool SelectClosestValidHit(RaycastHit[] buffer, int count, out RaycastHit closestHit)
         {
             closestHit = default;
@@ -263,7 +410,7 @@ namespace ParkourController.Scanner
             {
                 RaycastHit candidate = buffer[i];
                 if (candidate.collider == null || candidate.collider == _cc) continue;
-                if (candidate.distance <= 0f) continue; // Ignore degenerate initial overlap hits
+                if (candidate.distance <= 0f) continue;
 
                 if (candidate.distance < bestDist)
                 {

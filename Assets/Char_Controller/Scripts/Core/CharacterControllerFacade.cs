@@ -42,13 +42,15 @@ namespace ParkourController.Core
             ValidateReferences();
 
             Context = new CharacterContext();
+            Context.AirJumpsRemaining = jumpConfig.maxAirJumps;
+
             _ikSystem = ikProviderBehaviour as ICharacterIK;
             _animatorBridge = new AnimatorBridge(animator, Context);
 
             inputReader.Initialize(Context, locomotionConfig, jumpConfig);
             inputReader.PauseStateChanged += HandlePauseStateChanged;
 
-            scanner.Initialize(Context, cc, locomotionConfig, parkourConfig, fluidFlightConfig);
+            scanner.Initialize(Context, cc, locomotionConfig, jumpConfig, parkourConfig, fluidFlightConfig);
             motor.Initialize(Context, cc, locomotionConfig, jumpConfig, fluidFlightConfig, _ikSystem);
             _ikSystem?.Initialize(Context, animator, transform);
 
@@ -65,7 +67,9 @@ namespace ParkourController.Core
         private void Update()
         {
             if (Context.IsPaused) return;
-            float dt = Context.DeltaTime > 0f ? Context.DeltaTime : Mathf.Min(Time.deltaTime, 0.05f); _hfsm.Tick(dt);
+
+            float dt = Context.DeltaTime > 0f ? Context.DeltaTime : Mathf.Min(Time.deltaTime, 0.05f);
+            Context.DeltaTime = dt;
             _hfsm.Tick(dt);
         }
 
@@ -94,6 +98,9 @@ namespace ParkourController.Core
                 Context.VerticalVelocity = impulse.y;
                 Context.CoyoteTimer = 0f;
                 Context.TimeSinceLastJump = 0f;
+                Context.IsJumpApexEligible = true;
+                Context.JumpTakeoffY = transform.position.y;
+                Context.PeakJumpHeight = 0f;
                 _hfsm.ForceAirborneFall();
             }
         }
@@ -115,6 +122,7 @@ namespace ParkourController.Core
             Physics.SyncTransforms();
 
             Context.ResetTransientKinematics();
+            Context.AirJumpsRemaining = jumpConfig.maxAirJumps;
             _animatorBridge.ResetAllParameters();
             _ikSystem?.ResetAllWeightsImmediate();
             _hfsm.ForceGroundedIdle();
@@ -124,11 +132,11 @@ namespace ParkourController.Core
 
         private void OnDisable()
         {
-            CameraWarpRequested = null;
             if (inputReader != null)
             {
                 inputReader.PauseStateChanged -= HandlePauseStateChanged;
             }
+
             CameraWarpRequested = null;
         }
 
