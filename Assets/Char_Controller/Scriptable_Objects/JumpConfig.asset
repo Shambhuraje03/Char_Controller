@@ -15,3 +15,21 @@ MonoBehaviour:
   coyoteDuration: 0.12
   jumpBufferDuration: 0.14
   rollBufferDuration: 0.18
+  jumpHeight: 2
+  timeToApex: 0.4
+  apexVelocityRatio: 0.2
+  ascentGravityMultiplier: 1
+  apexHangGravityMultiplier: 0.55
+  fallGravityMultiplier: 1.85
+  shortHopGravityMultiplier: 2.8
+  terminalVelocity: -35
+  maxAirJumps: 1
+  doubleJumpHeight: 1.6
+  doubleJumpLockoutAfterJump: 0.08
+  doubleJumpYawBoostRate: 360
+  doubleJumpYawBoostDuration: 0.15
+  doubleJumpAirAccelBoost: 32
+  overheadInnerRadiusRatio: 0.4
+  overheadMinLookahead: 0.15
+  overheadExtraLookahead: 0.05
+  overheadMaxNudgeStep: 0.08
