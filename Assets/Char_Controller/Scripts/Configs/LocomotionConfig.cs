@@ -11,17 +11,65 @@ namespace ParkourController.Configs
         public float baseStepOffset = 0.35f;
         public float minStepOffset = 0.001f;
 
-        [Header("Slope Bounds")]
+        [Header("Ground Speeds (m/s)")]
+        [Min(0.1f)] public float walkSpeed = 2.2f;
+        [Min(0.1f)] public float runSpeed = 5.5f;
+        [Min(0.1f)] public float sprintSpeed = 8.5f;
+        [Range(0.1f, 0.9f)] public float analogWalkThreshold = 0.55f;
+
+        [Header("Acceleration & Braking (m/s^2)")]
+        [Min(1f)] public float groundAcceleration = 32f;
+        [Min(1f)] public float groundDeceleration = 26f;
+        [Min(0.5f)] public float airAcceleration = 10f;
+
+        [Header("Speed-Scaled Yaw Turn Rate (deg/s vs. m/s)")]
+        public AnimationCurve yawTurnRateBySpeed;
+        [Min(30f)] public float airborneYawRate = 110f;
+
+        [Header("Wall Push & Pivot Thresholds")]
+        [Min(0.5f)] public float pivotMinSpeed = 4.0f;
+        [Range(0.1f, 0.9f)] public float wallPushSpeedRatio = 0.35f;
+
+        [Header("ExternalVelocity Exponential Decay (1/s)")]
+        [Min(0.1f)] public float externalGroundDecay = 10.0f; // Half-life 0.069s; 12 m/s travels ~1.20 m
+        [Min(0.1f)] public float externalAirDecay = 1.5f;     // Half-life 0.462s
+
+        [Header("Slope Bounds & Baseline Gravity")]
         [Range(15f, 75f)] public float maxGroundAngle = 45f;
+        public float baselineGravity = -25.0f;
+        public float groundedStickVelocity = -2.0f;
+        public float terminalVelocity = -35.0f;
 
         public float MinGroundDot { get; private set; }
 
         private void OnEnable() => Precompute();
         private void OnValidate() => Precompute();
 
+        public float EvaluateYawTurnRate(float planarSpeed, bool isGrounded)
+        {
+            if (!isGrounded) return airborneYawRate;
+            if (yawTurnRateBySpeed == null || yawTurnRateBySpeed.length < 2)
+            {
+                return 420f;
+            }
+
+            return Mathf.Clamp(yawTurnRateBySpeed.Evaluate(planarSpeed), 110f, 720f);
+        }
+
         private void Precompute()
         {
             MinGroundDot = Mathf.Cos(maxGroundAngle * Mathf.Deg2Rad);
+
+            // Auto-populate blueprint yaw curve if asset was created before this field existed
+            if (yawTurnRateBySpeed == null || yawTurnRateBySpeed.length < 2)
+            {
+                yawTurnRateBySpeed = new AnimationCurve(
+                    new Keyframe(0.8f, 720f),
+                    new Keyframe(2.2f, 540f),
+                    new Keyframe(5.5f, 420f),
+                    new Keyframe(8.5f, 210f)
+                );
+            }
         }
     }
 }

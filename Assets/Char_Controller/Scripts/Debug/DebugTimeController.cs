@@ -1,3 +1,4 @@
+using ParkourController.Core;
 using UnityEngine;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
 using UnityEngine.InputSystem;
@@ -7,6 +8,10 @@ namespace ParkourController.DebugTools
 {
     public sealed class DebugTimeController : MonoBehaviour
     {
+        [Header("Debug Impulse Test (F6)")]
+        [SerializeField] private CharacterControllerFacade facade;
+        [SerializeField] private float testKnockbackSpeed = 12.0f;
+
         [Header("Slow-Motion Tuning")]
         [SerializeField] private float slowMoTimeScale = 0.2f;
         [SerializeField] private float constantFixedDeltaTime = 0.02f;
@@ -26,7 +31,6 @@ namespace ParkourController.DebugTools
 
         private void Update()
         {
-            // Keep fixedDeltaTime strictly constant at 0.02s even during 0.2x slow-mo
             if (!Mathf.Approximately(Time.fixedDeltaTime, constantFixedDeltaTime))
             {
                 Time.fixedDeltaTime = constantFixedDeltaTime;
@@ -34,6 +38,12 @@ namespace ParkourController.DebugTools
 
             Keyboard kb = Keyboard.current;
             if (kb == null) return;
+
+            // F6: Apply horizontal 12 m/s knockback impulse along player forward to test ExternalVelocity decay
+            if (kb.f6Key.wasPressedThisFrame && facade != null)
+            {
+                facade.ApplyExternalImpulse(facade.transform.forward * testKnockbackSpeed);
+            }
 
             // F9: Toggle 1.0x <-> 0.2x slow motion
             if (kb.f9Key.wasPressedThisFrame)

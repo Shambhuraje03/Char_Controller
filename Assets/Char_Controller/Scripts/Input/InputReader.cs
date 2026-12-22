@@ -12,6 +12,7 @@ namespace ParkourController.Input
         ParkourInputActions.IUIActions
     {
         [Header("Accessibility: Per-Action Hold vs. Toggle")]
+        [SerializeField] private InputHoldMode walkMode = InputHoldMode.Hold;
         [SerializeField] private InputHoldMode sprintMode = InputHoldMode.Hold;
         [SerializeField] private InputHoldMode crouchMode = InputHoldMode.Toggle;
         [SerializeField] private InputHoldMode aimMode = InputHoldMode.Hold;
@@ -120,6 +121,7 @@ namespace ParkourController.Input
 
             _context.IsInputZeroFor3Frames = allThreeZero;
 
+            // Project RawMoveInput onto the camera-relative ground plane (with vertical gimbal fallback)
             ProjectCameraRelativeMovement();
 
             // 2. Auto-cancel Sprint toggle when planar input zeroes across the 3-frame buffer
@@ -129,6 +131,10 @@ namespace ParkourController.Input
             }
 
             // 3. Resolve effective Hold-vs-Toggle states
+            _context.IsWalkActive = walkMode == InputHoldMode.Hold
+                ? _context.WalkHeld
+                : _context.WalkToggleActive;
+
             _context.IsSprintActive = sprintMode == InputHoldMode.Hold
                 ? _context.SprintHeld
                 : _context.SprintToggleActive;
@@ -190,7 +196,6 @@ namespace ParkourController.Input
         {
             if (_controls == null) return;
 
-            // Strict isolation: never leave Gameplay and UI enabled simultaneously
             if (paused)
             {
                 _controls.Gameplay.Disable();
@@ -209,7 +214,6 @@ namespace ParkourController.Input
 
             if (paused)
             {
-                // Confined (not None) prevents multi-monitor cursor escape in borderless fullscreen
                 Cursor.lockState = CursorLockMode.Confined;
                 Cursor.visible = true;
             }
@@ -231,12 +235,14 @@ namespace ParkourController.Input
             _context.InputHistory[2] = Vector2.zero;
             _context.IsInputZeroFor3Frames = true;
 
+            _context.WalkHeld = false;
             _context.JumpHeld = false;
             _context.SprintHeld = false;
             _context.CrouchHeld = false;
             _context.ClimbHeld = false;
             _context.AimHeld = false;
 
+            _context.WalkToggleActive = false;
             _context.SprintToggleActive = false;
             _context.AimToggleActive = false;
             _context.ClimbToggleActive = false;
@@ -245,6 +251,7 @@ namespace ParkourController.Input
                 _context.CrouchToggleActive = false;
             }
 
+            _context.IsWalkActive = false;
             _context.IsSprintActive = false;
             _context.IsCrouchActive = _context.CrouchToggleActive;
             _context.IsAimActive = false;
@@ -319,19 +326,33 @@ namespace ParkourController.Input
 
         public void OnLookMouse(InputAction.CallbackContext ctx)
         {
-            // Consumed directly by DualDeviceLookReader in Stage 2 (Step 6)
             if (ctx.performed) TrackActiveDevice(ctx);
         }
 
         public void OnLookGamepad(InputAction.CallbackContext ctx)
         {
-            // Consumed directly by DualDeviceLookReader in Stage 2 (Step 6)
             if (ctx.performed) TrackActiveDevice(ctx);
         }
 
-        public void OnZoom(InputAction.CallbackContext ctx)
+        public void OnZoom(InputAction.CallbackContext ctx) { }
+
+        public void OnWalk(InputAction.CallbackContext ctx)
         {
-            // Consumed directly by DualDeviceLookReader in Stage 2 (Step 6)
+            if (_context == null) return;
+            TrackActiveDevice(ctx);
+
+            if (ctx.performed)
+            {
+                _context.WalkHeld = true;
+                if (walkMode == InputHoldMode.Toggle)
+                {
+                    _context.WalkToggleActive = !_context.WalkToggleActive;
+                }
+            }
+            else if (ctx.canceled)
+            {
+                _context.WalkHeld = false;
+            }
         }
 
         public void OnJump(InputAction.CallbackContext ctx)
@@ -344,7 +365,6 @@ namespace ParkourController.Input
                 _context.JumpHeld = true;
                 _context.JumpBufferTimer = _jumpConfig.jumpBufferDuration;
 
-                // Crouch auto-cancels on valid jump intent when standing headroom passes
                 if (_context.HasStandingHeadroom)
                 {
                     _context.CrouchToggleActive = false;

@@ -53,6 +53,8 @@ namespace ParkourController.Core
         public Vector3 WorldMoveDir;
         public readonly Vector2[] InputHistory = new Vector2[3];
         public ActiveInputDeviceType ActiveInputDevice;
+        public bool WalkHeld;
+        public bool WalkToggleActive;
         public bool SprintHeld;
         public bool SprintToggleActive;
         public bool CrouchHeld;
@@ -62,6 +64,7 @@ namespace ParkourController.Core
         public bool ClimbToggleActive;
         public bool AimHeld;
         public bool AimToggleActive;
+        public bool IsWalkActive;
         public bool IsSprintActive;
         public bool IsCrouchActive;
         public bool IsClimbActive;
@@ -87,6 +90,7 @@ namespace ParkourController.Core
         public float PeakDownwardSpeed;
         public float PlanarSpeed;
         public float ActualPlanarSpeed;
+        public float CurrentYawTurnRate;
         public bool IsGrounded;
         public bool IsRunningIntoWall;
         public bool IsCrushed;
@@ -145,6 +149,7 @@ namespace ParkourController.Core
             PeakDownwardSpeed = 0f;
             PlanarSpeed = 0f;
             ActualPlanarSpeed = 0f;
+            CurrentYawTurnRate = 0f;
             IsGrounded = false;
             IsRunningIntoWall = false;
             IsCrushed = false;
@@ -172,6 +177,8 @@ namespace ParkourController.Core
             RootMotionControlsRotation = false;
             RootMotionMultiplier = 1f;
             LastRequestedBaseFullPathHash = 0;
+            WalkToggleActive = false;
+            IsWalkActive = false;
             SprintToggleActive = false;
             IsSprintActive = false;
             AimToggleActive = false;
