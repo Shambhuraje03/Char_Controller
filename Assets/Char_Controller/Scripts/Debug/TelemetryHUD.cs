@@ -85,6 +85,11 @@ namespace ParkourController.DebugTools
                .Append(", ").AppendFloat2(ctx.ExternalVelocity.y, _digitScratch)
                .Append(", ").AppendFloat2(ctx.ExternalVelocity.z, _digitScratch).Append(")\n");
 
+            _sb.Append("GROUND : gnd=").AppendBool(ctx.IsGrounded)
+               .Append(" | snap=").AppendBool(ctx.SnappedToGroundThisTick)
+               .Append(" | edge=").AppendBool(ctx.IsEdgeFloating)
+               .Append(" | crease=").AppendBool(ctx.IsInAcuteCrease).Append('\n');
+
             _sb.Append("SLOPE  : angle=").AppendFloat2(ctx.SlopeAngle, _digitScratch)
                .Append(" deg | n.y=").AppendFloat2(ctx.GroundNormal.y, _digitScratch)
                .Append(" | stepOff=").AppendFloat3(cc != null ? cc.stepOffset : 0f, _digitScratch).Append('\n');

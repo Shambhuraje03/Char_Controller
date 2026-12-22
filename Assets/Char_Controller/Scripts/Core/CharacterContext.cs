@@ -94,9 +94,12 @@ namespace ParkourController.Core
         public bool IsGrounded;
         public bool IsRunningIntoWall;
         public bool IsCrushed;
+        public bool SnappedToGroundThisTick;
+        public bool IsEdgeFloating;
+        public bool IsInAcuteCrease;
         public CollisionFlags LastCollisionFlags;
         public float TimeSinceLastGrounded;
-        public float TimeSinceLastJump;
+        public float TimeSinceLastJump = 999f;
         public Vector3 GroundNormal = Vector3.up;
         public Vector3 SteepNormal;
         public float SlopeAngle;
@@ -108,7 +111,20 @@ namespace ParkourController.Core
         public Vector3 PlatformLinearVelocity;
         public float PlatformYawDeltaDeg;
 
-        // 3. Spatial Scanner Snapshots
+        // 3. Spatial Scanner Snapshots (Dual-Probe Grounding + Parkour + Water)
+        public bool SphereGroundHit;
+        public Vector3 SphereGroundNormal = Vector3.up;
+        public Vector3 SphereGroundPoint;
+        public float SphereGroundGap = float.MaxValue;
+        public bool CenterGroundHit;
+        public Vector3 CenterGroundNormal = Vector3.up;
+        public Vector3 CenterGroundPoint;
+        public float CenterGroundGap = float.MaxValue;
+        public bool HasWalkableGround;
+        public bool HasSteepContact;
+        public float GroundGap = float.MaxValue;
+        public Collider GroundCollider;
+
         public ParkourCandidateData ParkourCandidate;
         public ScriptableObject ActiveParkourAction;
         public bool IsCrouchMantle;
@@ -153,12 +169,27 @@ namespace ParkourController.Core
             IsGrounded = false;
             IsRunningIntoWall = false;
             IsCrushed = false;
+            SnappedToGroundThisTick = false;
+            IsEdgeFloating = false;
+            IsInAcuteCrease = false;
             LastCollisionFlags = CollisionFlags.None;
             TimeSinceLastGrounded = 0f;
             TimeSinceLastJump = 999f;
             GroundNormal = Vector3.up;
             SteepNormal = Vector3.zero;
             SlopeAngle = 0f;
+            SphereGroundHit = false;
+            SphereGroundNormal = Vector3.up;
+            SphereGroundPoint = Vector3.zero;
+            SphereGroundGap = float.MaxValue;
+            CenterGroundHit = false;
+            CenterGroundNormal = Vector3.up;
+            CenterGroundPoint = Vector3.zero;
+            CenterGroundGap = float.MaxValue;
+            HasWalkableGround = false;
+            HasSteepContact = false;
+            GroundGap = float.MaxValue;
+            GroundCollider = null;
             ConnectedBody = null;
             ConnectedPlatform = null;
             PlatformDisplacementDelta = Vector3.zero;

@@ -34,6 +34,18 @@ namespace ParkourController.Configs
         [Min(0.1f)] public float externalGroundDecay = 10.0f; // Half-life 0.069s; 12 m/s travels ~1.20 m
         [Min(0.1f)] public float externalAirDecay = 1.5f;     // Half-life 0.462s
 
+        [Header("Dual-Probe Grounding & SnapToGround")]
+        [Range(0.5f, 0.95f)] public float sphereCastRadiusRatio = 0.85f;
+        [Min(0.02f)] public float groundContactTolerance = 0.08f;
+        [Min(0.10f)] public float snapToGroundMaxDist = 0.50f;
+        [Min(1f)] public float snapToGroundMaxSpeed = 12.0f;
+        [Min(0.005f)] public float snapToGroundGraceTime = 0.02f;
+        [Min(0.01f)] public float jumpSnapSuppressTime = 0.06f;
+
+        [Header("Edge Slide-Off & Acute Wall Crease")]
+        [Min(0.5f)] public float edgeSlidePushSpeed = 3.5f;
+        [Range(-0.5f, 0.2f)] public float acuteCreaseDotThreshold = 0.05f; // <= ~87-90 deg interior corner
+
         [Header("Slope Bounds & Baseline Gravity")]
         [Range(15f, 75f)] public float maxGroundAngle = 45f;
         public float baselineGravity = -25.0f;
@@ -60,7 +72,6 @@ namespace ParkourController.Configs
         {
             MinGroundDot = Mathf.Cos(maxGroundAngle * Mathf.Deg2Rad);
 
-            // Auto-populate blueprint yaw curve if asset was created before this field existed
             if (yawTurnRateBySpeed == null || yawTurnRateBySpeed.length < 2)
             {
                 yawTurnRateBySpeed = new AnimationCurve(
