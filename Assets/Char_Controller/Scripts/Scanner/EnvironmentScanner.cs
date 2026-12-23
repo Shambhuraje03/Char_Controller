@@ -10,7 +10,7 @@ namespace ParkourController.Scanner
         private const int HitBufferSize = 8;
         private const float SphereOriginClearance = 0.15f;
         private const float CenterRayOriginHeight = 0.25f;
-        private const float MinSteepProbeDepth = 0.70f; // Reaches 80-deg slopes cleanly
+        private const float MinSteepProbeDepth = 0.70f;
 
         private static readonly Vector3[] CrownUnitDirs = new Vector3[8];
 
@@ -26,6 +26,7 @@ namespace ParkourController.Scanner
         private readonly RaycastHit[] _sphereHits = new RaycastHit[HitBufferSize];
         private readonly RaycastHit[] _centerHits = new RaycastHit[HitBufferSize];
         private readonly RaycastHit[] _capsuleHits = new RaycastHit[HitBufferSize];
+        private readonly Collider[] _overlapBuffer = new Collider[HitBufferSize];
         private readonly bool[] _crownOuterHits = new bool[8];
 
         private CharacterContext _context;
@@ -59,7 +60,58 @@ namespace ParkourController.Scanner
             if (!IsInitialized || _context == null || _cc == null || _context.IsPaused) return;
 
             ScanDualProbeGround();
+            ScanHeadroomClearance();
             ScanOverheadCornerNudge();
+        }
+
+        private void ScanHeadroomClearance()
+        {
+            int solidMask = _parkourConfig.solidEnvironmentMask;
+            Vector3 footPos = transform.position;
+            float r = _cc.radius;
+
+            bool standingClear = HasCapsuleClearance(footPos, _locomotionConfig.standingHeight, r, solidMask);
+            bool crouchClear = HasCapsuleClearance(footPos, _locomotionConfig.crouchHeight, r, solidMask);
+
+            _context.HasStandingHeadroom = standingClear;
+            _context.HasCrouchHeadroom = crouchClear;
+
+            // Visualize Trace 4 standing clearance wireframe (Green = Pass, Red = Blocked) while low or blocked
+            if (ParkourDebugDraw.IsDrawingEnabled && (_context.IsCrouching || _context.IsSliding || !standingClear))
+            {
+                float checkRadius = Mathf.Max(0.05f, r - 0.02f);
+                Vector3 p0 = footPos + Vector3.up * (r + 0.04f);
+                Vector3 p1 = footPos + Vector3.up * Mathf.Max(r + 0.05f, _locomotionConfig.standingHeight - checkRadius);
+                Color col = standingClear ? DebugProbeColors.ClearancePass : DebugProbeColors.ClearanceBlocked;
+                ParkourDebugDraw.Capsule(p0, p1, checkRadius, col);
+            }
+        }
+
+        public bool HasCapsuleClearance(Vector3 footPos, float targetHeight, float ccRadius, int solidMask)
+        {
+            float checkRadius = Mathf.Max(0.05f, ccRadius - 0.02f); // 0.33 m for R = 0.35 m
+            Vector3 point0 = footPos + Vector3.up * (ccRadius + 0.04f); // y = 0.39 m (bottom crown at +0.06 m)
+            Vector3 point1 = footPos + Vector3.up * Mathf.Max(ccRadius + 0.05f, targetHeight - checkRadius);
+            // Standing (1.80 m): point1.y = 1.47 m -> exact top crown at 1.80 m
+            // Crouch   (0.90 m): point1.y = 0.57 m -> exact top crown at 0.90 m
+
+            int hits = Physics.OverlapCapsuleNonAlloc(
+                point0,
+                point1,
+                checkRadius,
+                _overlapBuffer,
+                solidMask,
+                QueryTriggerInteraction.Ignore);
+
+            for (int i = 0; i < hits; i++)
+            {
+                if (_overlapBuffer[i] != null && _overlapBuffer[i] != _cc)
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         private void ScanDualProbeGround()
@@ -74,7 +126,6 @@ namespace ParkourController.Scanner
             Vector3 rootPos = transform.position;
             float sphereRadius = _cc.radius * _locomotionConfig.sphereCastRadiusRatio;
 
-            // 1. Primary downward SphereCast originating cleanly inside the capsule
             Vector3 sphereOrigin = rootPos + Vector3.up * (sphereRadius + SphereOriginClearance);
             float sphereCastDist = SphereOriginClearance + probeDepth;
 
@@ -86,7 +137,6 @@ namespace ParkourController.Scanner
                 solidMask,
                 out RaycastHit bestSphereHit);
 
-            // 2. Secondary center Raycast directly beneath the feet
             Vector3 centerOrigin = rootPos + Vector3.up * CenterRayOriginHeight;
             float centerCastDist = CenterRayOriginHeight + probeDepth;
 
@@ -125,7 +175,6 @@ namespace ParkourController.Scanner
                 _context.CenterGroundGap = float.MaxValue;
             }
 
-            // 3. Resolve combined walkable vs. steep classification
             bool centerWalkable = centerHitValid && bestCenterHit.normal.y >= minGroundDot;
             bool sphereWalkable = sphereHitValid && bestSphereHit.normal.y >= minGroundDot;
             bool centerNearFeet = centerWalkable && _context.CenterGroundGap <= contactTol;
@@ -205,7 +254,7 @@ namespace ParkourController.Scanner
             if (_jumpConfig == null) return;
 
             bool risingAirborne = !_context.IsGrounded && _context.VerticalVelocity > 0.05f;
-            bool imminentJump = _context.IsGrounded && _context.JumpBufferTimer > 0f;
+            bool imminentJump = _context.IsGrounded && _context.JumpBufferTimer > 0f && _context.HasStandingHeadroom;
             if (!risingAirborne && !imminentJump) return;
 
             int solidMask = _parkourConfig.solidEnvironmentMask;

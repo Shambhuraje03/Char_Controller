@@ -5,7 +5,7 @@ namespace ParkourController.Configs
     [CreateAssetMenu(fileName = "LocomotionConfig", menuName = "Parkour/Configs/Locomotion Config")]
     public sealed class LocomotionConfig : ScriptableObject
     {
-        [Header("Capsule Metrics (Standing 1.80 m -> Crouch/Slide 0.90 m)")]
+        [Header("Capsule Metrics (Standing 1.80 m / Crouch 0.90 m)")]
         public float standingHeight = 1.80f;
         public float crouchHeight = 0.90f;
         public float capsuleRadius = 0.35f;
@@ -21,27 +21,28 @@ namespace ParkourController.Configs
         [Min(0.1f)] public float sprintSpeed = 8.5f;
         [Range(0.1f, 0.9f)] public float analogWalkThreshold = 0.55f;
 
+        [Header("Slide Momentum & Downhill Gravity")]
+        [Min(2.0f)] public float slideMinEntrySpeed = 6.2f;       // Must be sprinting / near-sprint to launch a slide
+        [Min(0.0f)] public float slideEntryBoost = 2.5f;          // Forward burst added on slide entry
+        [Min(4.0f)] public float slideInitialMinSpeed = 10.5f;    // Floor for initial slide speed
+        [Min(6.0f)] public float slideMaxSpeed = 14.5f;           // Max speed sustained down steep hills
+        [Min(1.0f)] public float slideExitSpeed = 2.8f;           // Auto-exits slide below this speed
+        [Min(1.0f)] public float slideFlatDeceleration = 10.5f;   // Flat-ground damping (m/s^2)
+        [Min(0.5f)] public float slideDownhillDrag = 5.5f;        // Opposing drag against |g_base| * sin(theta) downhill
+        [Min(10f)] public float slideSteerRate = 75f;             // Subtle lateral curve rate (deg/s)
+        [Min(0.1f)] public float slideMinDuration = 0.25f;        // Minimum commitment before manual cancel
+        [Min(0.3f)] public float slideMaxFlatDuration = 0.95f;    // Flat/uphill duration cap (downhill sustains indefinitely)
+        [Min(0.05f)] public float slideCooldown = 0.35f;          // Cooldown between consecutive slides
+
+        [Header("Greybox Posture Visuals (Stage 2)")]
+        public float standingCameraY = 1.45f;
+        public float crouchCameraY = 0.85f;
+        [Min(2f)] public float postureVisualLerpSpeed = 14f;
+
         [Header("Acceleration & Braking (m/s^2)")]
         [Min(1f)] public float groundAcceleration = 32f;
-        [Min(1f)] public float crouchAcceleration = 20f;
         [Min(1f)] public float groundDeceleration = 26f;
         [Min(0.5f)] public float airAcceleration = 10f;
-
-        [Header("Slide Momentum & Downhill Gravity")]
-        [Min(1f)] public float slideMinEntrySpeed = 5.2f;      // Minimum planar speed to trigger Slide from Crouch press
-        [Min(0f)] public float slideEntryBoost = 2.5f;         // Forward impulse added on slide entry
-        [Min(2f)] public float slideMinLaunchSpeed = 9.5f;     // Floor speed on entry so slides clear 5 m tunnels
-        [Min(4f)] public float slideMaxSpeed = 14.0f;          // Cap on downhill slope slide acceleration
-        [Min(1f)] public float slideFlatDeceleration = 11.0f;  // Flat damping (< 25 * sin(35 deg) = 14.34 so 35-deg hills accelerate)
-        [Min(0.5f)] public float slideExitSpeed = 2.4f;        // Speed below which Slide exits to Standing or Crouch
-        [Min(0.05f)] public float slideMinDuration = 0.20f;    // Brief commitment window before speed-exit triggers
-        [Min(0f)] public float slideCooldown = 0.35f;         // Prevents rapid re-slide spam
-        [Min(10f)] public float slideSteerRate = 65f;          // Mild lateral steering deg/s during slide
-
-        [Header("Posture Camera Target Height")]
-        public float standingCameraTargetY = 1.45f;
-        public float crouchCameraTargetY = 0.75f;
-        [Min(1f)] public float cameraTargetLerpSpeed = 12f;
 
         [Header("Speed-Scaled Yaw Turn Rate (deg/s vs. m/s)")]
         public AnimationCurve yawTurnRateBySpeed;

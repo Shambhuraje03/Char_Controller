@@ -230,6 +230,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d6c7e206079eacc4181e2166d4a32b8a, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::ParkourController.Motor.HybridMovementMotor
+  visualsRoot: {fileID: 490627400285217577}
+  cameraTarget: {fileID: 2751430780001240707}
 --- !u!114 &8824569413415235746
 MonoBehaviour:
   m_ObjectHideFlags: 0

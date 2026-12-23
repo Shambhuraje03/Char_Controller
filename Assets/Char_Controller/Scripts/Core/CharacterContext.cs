@@ -103,8 +103,11 @@ namespace ParkourController.Core
         public bool IsGrounded;
         public bool IsCrouching;
         public bool IsSliding;
+        public float SlideTimer;
+        public float SlideCooldown;
         public float SlideSpeed;
-        public float CurrentCapsuleHeight = 1.80f;
+        public Vector3 SlideDirection;
+        public bool IsSlidingDownhill;
         public bool IsSteepSlopeSliding;
         public float SteepSlideSpeed;
         public bool IsRunningIntoWall;
@@ -206,8 +209,11 @@ namespace ParkourController.Core
             IsGrounded = false;
             IsCrouching = false;
             IsSliding = false;
+            SlideTimer = 0f;
+            SlideCooldown = 0f;
             SlideSpeed = 0f;
-            CurrentCapsuleHeight = 1.80f;
+            SlideDirection = Vector3.zero;
+            IsSlidingDownhill = false;
             IsSteepSlopeSliding = false;
             SteepSlideSpeed = 0f;
             IsRunningIntoWall = false;
@@ -250,8 +256,6 @@ namespace ParkourController.Core
             OverheadOuterHitCount = 0;
             OverheadCornerNudgeActive = false;
             OverheadNudgeDisplacement = Vector3.zero;
-            HasStandingHeadroom = true;
-            HasCrouchHeadroom = true;
             ConnectedBody = null;
             ConnectedPlatform = null;
             PlatformDisplacementDelta = Vector3.zero;
@@ -279,6 +283,8 @@ namespace ParkourController.Core
             IsCrouchActive = false;
             AimToggleActive = false;
             IsAimActive = false;
+            HasStandingHeadroom = true;
+            HasCrouchHeadroom = true;
             JumpPhaseLabel = "None";
         }
     }

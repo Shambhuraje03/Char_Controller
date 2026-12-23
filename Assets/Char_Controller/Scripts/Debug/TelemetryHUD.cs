@@ -104,6 +104,11 @@ namespace ParkourController.DebugTools
                .Append(" deg | n.y=").AppendFloat2(ctx.GroundNormal.y, _digitScratch)
                .Append(" | stepOff=").AppendFloat3(cc != null ? cc.stepOffset : 0f, _digitScratch).Append('\n');
 
+            _sb.Append("POSTUR : H=").AppendFloat2(cc != null ? cc.height : 0f, _digitScratch)
+               .Append("m | standClr=").AppendBool(ctx.HasStandingHeadroom)
+               .Append(" | crch=").AppendBool(ctx.IsCrouching)
+               .Append(" | sld=").AppendBool(ctx.IsSliding).Append('\n');
+
             _sb.Append("STEEP  : slide=").AppendBool(ctx.IsSteepSlopeSliding)
                .Append(" | spd=").AppendFloat2(ctx.SteepSlideSpeed, _digitScratch)
                .Append(" | airLock=").AppendFloat2(ctx.AirControlLockTimer, _digitScratch).Append("s\n");
