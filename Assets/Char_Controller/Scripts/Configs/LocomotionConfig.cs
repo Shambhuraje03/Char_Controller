@@ -14,6 +14,12 @@ namespace ParkourController.Configs
         public float minStepOffset = 0.001f;
         [Range(85f, 90f)] public float controllerSlopeLimit = 88f;
 
+        [Header("Moving Platforms, Momentum Inheritance & Pinch Safety")]
+        [Min(1f)] public float characterMass = 70f;                    // Mass guard: ignore lighter dynamic props
+        [Min(1f)] public float maxInheritedHorizontalSpeed = 12.0f;    // Caps turntable/train launch horizontal speed
+        [Min(0f)] public float maxInheritedVerticalSpeed = 4.0f;       // Caps upward elevator launch boost
+        [Min(0.4f)] public float pinchSideEjectDistance = 1.10f;       // Validated horizontal side-eject distance
+
         [Header("Ground Speeds (m/s)")]
         [Min(0.1f)] public float walkSpeed = 2.2f;
         [Min(0.1f)] public float crouchSpeed = 2.6f;
@@ -22,17 +28,17 @@ namespace ParkourController.Configs
         [Range(0.1f, 0.9f)] public float analogWalkThreshold = 0.55f;
 
         [Header("Slide Momentum & Downhill Gravity")]
-        [Min(2.0f)] public float slideMinEntrySpeed = 6.2f;       // Must be sprinting / near-sprint to launch a slide
-        [Min(0.0f)] public float slideEntryBoost = 2.5f;          // Forward burst added on slide entry
-        [Min(4.0f)] public float slideInitialMinSpeed = 10.5f;    // Floor for initial slide speed
-        [Min(6.0f)] public float slideMaxSpeed = 14.5f;           // Max speed sustained down steep hills
-        [Min(1.0f)] public float slideExitSpeed = 2.8f;           // Auto-exits slide below this speed
-        [Min(1.0f)] public float slideFlatDeceleration = 10.5f;   // Flat-ground damping (m/s^2)
-        [Min(0.5f)] public float slideDownhillDrag = 5.5f;        // Opposing drag against |g_base| * sin(theta) downhill
-        [Min(10f)] public float slideSteerRate = 75f;             // Subtle lateral curve rate (deg/s)
-        [Min(0.1f)] public float slideMinDuration = 0.25f;        // Minimum commitment before manual cancel
-        [Min(0.3f)] public float slideMaxFlatDuration = 0.95f;    // Flat/uphill duration cap (downhill sustains indefinitely)
-        [Min(0.05f)] public float slideCooldown = 0.35f;          // Cooldown between consecutive slides
+        [Min(2.0f)] public float slideMinEntrySpeed = 6.2f;
+        [Min(0.0f)] public float slideEntryBoost = 2.5f;
+        [Min(4.0f)] public float slideInitialMinSpeed = 10.5f;
+        [Min(6.0f)] public float slideMaxSpeed = 14.5f;
+        [Min(1.0f)] public float slideExitSpeed = 2.8f;
+        [Min(1.0f)] public float slideFlatDeceleration = 10.5f;
+        [Min(0.5f)] public float slideDownhillDrag = 5.5f;
+        [Min(10f)] public float slideSteerRate = 75f;
+        [Min(0.1f)] public float slideMinDuration = 0.25f;
+        [Min(0.3f)] public float slideMaxFlatDuration = 0.95f;
+        [Min(0.05f)] public float slideCooldown = 0.35f;
 
         [Header("Greybox Posture Visuals (Stage 2)")]
         public float standingCameraY = 1.45f;

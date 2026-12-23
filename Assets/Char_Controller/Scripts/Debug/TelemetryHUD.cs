@@ -19,10 +19,11 @@ namespace ParkourController.DebugTools
         [SerializeField] private bool hudVisible = true;
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-        private const int BufferCapacity = 1024;
+        private const int BufferCapacity = 1152;
         private readonly StringBuilder _sb = new StringBuilder(BufferCapacity);
         private readonly char[] _charBuffer = new char[BufferCapacity];
         private readonly char[] _digitScratch = new char[12];
+        private float _smoothedFps = 60f;
 
         private void Awake()
         {
@@ -34,6 +35,12 @@ namespace ParkourController.DebugTools
 
         private void Update()
         {
+            if (Time.unscaledDeltaTime > 1e-5f)
+            {
+                float instFps = 1f / Time.unscaledDeltaTime;
+                _smoothedFps = Mathf.Lerp(_smoothedFps, instFps, 0.1f);
+            }
+
             if (Keyboard.current != null && Keyboard.current.f7Key.wasPressedThisFrame)
             {
                 hudVisible = !hudVisible;
@@ -56,7 +63,8 @@ namespace ParkourController.DebugTools
             _sb.Clear();
 
             _sb.Append("STATE  : ").Append(ctx.ActiveStateLabel ?? "None").Append('\n');
-            _sb.Append("TIME   : scale=").AppendFloat2(Time.timeScale, _digitScratch)
+            _sb.Append("TIME   : fps=").AppendInt(Mathf.RoundToInt(_smoothedFps), _digitScratch)
+               .Append(" | scale=").AppendFloat2(Time.timeScale, _digitScratch)
                .Append(" | fixedDt=").AppendFloat3(Time.fixedDeltaTime, _digitScratch)
                .Append(" | dt=").AppendFloat3(ctx.DeltaTime, _digitScratch).Append('\n');
 
@@ -100,6 +108,12 @@ namespace ParkourController.DebugTools
                .Append(" | edge=").AppendBool(ctx.IsEdgeFloating)
                .Append(" | crease=").AppendBool(ctx.IsInAcuteCrease).Append('\n');
 
+            _sb.Append("PLATF  : ride=").AppendBool(ctx.ConnectedPlatform != null)
+               .Append(" | v=(").AppendFloat2(ctx.PlatformLinearVelocity.x, _digitScratch)
+               .Append(",").AppendFloat2(ctx.PlatformLinearVelocity.y, _digitScratch)
+               .Append(",").AppendFloat2(ctx.PlatformLinearVelocity.z, _digitScratch)
+               .Append(") | pinch=").AppendInt(ctx.PinchRecoveryCount, _digitScratch).Append('\n');
+
             _sb.Append("SLOPE  : angle=").AppendFloat2(ctx.SlopeAngle, _digitScratch)
                .Append(" deg | n.y=").AppendFloat2(ctx.GroundNormal.y, _digitScratch)
                .Append(" | stepOff=").AppendFloat3(cc != null ? cc.stepOffset : 0f, _digitScratch).Append('\n');
@@ -137,7 +151,7 @@ namespace ParkourController.DebugTools
             AppendBar(_sb, ctx.LedgeDropCooldown, 0.35f, _digitScratch);
             _sb.Append('\n');
 
-            _sb.Append("[F7 HUD | F8 Gizmos | F9 SlowMo 0.2x | F10 Freeze | F11 Step]");
+            _sb.Append("[F4 FPS | F5 Warp | F6 Knock | F7 HUD | F8 Giz | F9 Slow]");
 
             int len = Mathf.Min(_sb.Length, BufferCapacity);
             _sb.CopyTo(0, _charBuffer, 0, len);

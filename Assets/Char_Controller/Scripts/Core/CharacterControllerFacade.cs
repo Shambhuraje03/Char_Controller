@@ -27,6 +27,9 @@ namespace ParkourController.Core
         [SerializeField] private HybridMovementMotor motor;
         [SerializeField] private MonoBehaviour ikProviderBehaviour;
 
+        [Header("Safety Respawn Fallback")]
+        [SerializeField] private Transform fallbackRespawnPoint;
+
         public CharacterContext Context { get; private set; }
         public CameraConfig CameraConfig => cameraConfig;
         public CharacterController Controller => cc;
@@ -34,6 +37,7 @@ namespace ParkourController.Core
 
         public event Action<Vector3, bool> CameraWarpRequested;
         public event Action<float> CameraTraumaRequested;
+        public event Action<Vector3> OnCharacterCrushed;
 
         private AnimatorBridge _animatorBridge;
         private CharacterHFSM _hfsm;
@@ -53,7 +57,17 @@ namespace ParkourController.Core
             inputReader.PauseStateChanged += HandlePauseStateChanged;
 
             scanner.Initialize(Context, cc, locomotionConfig, jumpConfig, parkourConfig, fluidFlightConfig);
-            motor.Initialize(Context, cc, locomotionConfig, jumpConfig, fluidFlightConfig, _ikSystem, EmitCameraTrauma);
+            motor.Initialize(
+                Context,
+                cc,
+                locomotionConfig,
+                jumpConfig,
+                parkourConfig,
+                fluidFlightConfig,
+                _ikSystem,
+                EmitCameraTrauma,
+                HandlePinchRecovery);
+
             _ikSystem?.Initialize(Context, animator, transform);
 
             _hfsm = new CharacterHFSM(
@@ -79,6 +93,7 @@ namespace ParkourController.Core
         {
             if (Context == null) return;
             Context.IsPaused = paused;
+            MovingPlatformMover.IsSimulationPaused = paused;
             inputReader.SetPaused(paused);
         }
 
@@ -91,6 +106,41 @@ namespace ParkourController.Core
         private void HandlePauseStateChanged(bool paused)
         {
             SetPaused(paused);
+        }
+
+        private void HandlePinchRecovery()
+        {
+            Vector3 crushPos = transform.position;
+            OnCharacterCrushed?.Invoke(crushPos);
+
+            if (animator != null && animator.isMatchingTarget)
+            {
+                animator.InterruptMatchTarget(false);
+            }
+
+            if (scanner != null &&
+                scanner.TryFindSafePinchEjectPosition(
+                    crushPos,
+                    locomotionConfig.pinchSideEjectDistance,
+                    out Vector3 safePos,
+                    out Collider safeFloorCollider))
+            {
+                Teleport(safePos, transform.rotation, hardCameraCut: false);
+                if (safeFloorCollider != null)
+                {
+                    motor.LatchMovingPlatformImmediate(safeFloorCollider);
+                }
+
+                Context.PinchRecoveryFlashTimer = 0.75f;
+                EmitCameraTrauma(0.45f);
+                return;
+            }
+
+            Vector3 respawnPos = fallbackRespawnPoint != null ? fallbackRespawnPoint.position : Vector3.zero;
+            Quaternion respawnRot = fallbackRespawnPoint != null ? fallbackRespawnPoint.rotation : Quaternion.identity;
+            Teleport(respawnPos, respawnRot, hardCameraCut: true);
+            Context.PinchRecoveryFlashTimer = 0.75f;
+            EmitCameraTrauma(0.65f);
         }
 
         public void ApplyExternalImpulse(Vector3 impulse, bool interruptParkour = false)
@@ -135,6 +185,7 @@ namespace ParkourController.Core
 
             Context.ResetTransientKinematics();
             Context.AirJumpsRemaining = jumpConfig.maxAirJumps;
+            motor.ResetPostureVisualsImmediate();
             _animatorBridge.ResetAllParameters();
             _ikSystem?.ResetAllWeightsImmediate();
             _hfsm.ForceGroundedIdle();
@@ -144,6 +195,8 @@ namespace ParkourController.Core
 
         private void OnDestroy()
         {
+            MovingPlatformMover.IsSimulationPaused = false;
+
             if (inputReader != null)
             {
                 inputReader.PauseStateChanged -= HandlePauseStateChanged;
@@ -151,6 +204,7 @@ namespace ParkourController.Core
 
             CameraWarpRequested = null;
             CameraTraumaRequested = null;
+            OnCharacterCrushed = null;
         }
 
         private void ValidateReferences()

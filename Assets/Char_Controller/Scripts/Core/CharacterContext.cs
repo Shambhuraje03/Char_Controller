@@ -112,6 +112,8 @@ namespace ParkourController.Core
         public float SteepSlideSpeed;
         public bool IsRunningIntoWall;
         public bool IsCrushed;
+        public int PinchRecoveryCount;
+        public float PinchRecoveryFlashTimer;
         public bool SnappedToGroundThisTick;
         public bool IsEdgeFloating;
         public bool IsInAcuteCrease;
@@ -136,8 +138,11 @@ namespace ParkourController.Core
         public Vector3 GroundNormal = Vector3.up;
         public Vector3 SteepNormal;
         public float SlopeAngle;
+
+        // Moving Platform Connection State (Local-Space Delta + Pure-Yaw)
         public Rigidbody ConnectedBody;
         public Transform ConnectedPlatform;
+        public Vector3 ConnectionWorldPos;
         public Vector3 ConnectionLocalPos;
         public Quaternion PrevPlatformRot = Quaternion.identity;
         public Vector3 PlatformDisplacementDelta;
@@ -156,6 +161,7 @@ namespace ParkourController.Core
         public bool HasWalkableGround;
         public bool HasSteepContact;
         public float GroundGap = float.MaxValue;
+        public float SignedGroundGap;
         public float SteepPerpGap = float.MaxValue;
         public Collider GroundCollider;
 
@@ -250,6 +256,7 @@ namespace ParkourController.Core
             HasWalkableGround = false;
             HasSteepContact = false;
             GroundGap = float.MaxValue;
+            SignedGroundGap = 0f;
             SteepPerpGap = float.MaxValue;
             GroundCollider = null;
             OverheadInnerHit = false;
@@ -258,6 +265,9 @@ namespace ParkourController.Core
             OverheadNudgeDisplacement = Vector3.zero;
             ConnectedBody = null;
             ConnectedPlatform = null;
+            ConnectionWorldPos = Vector3.zero;
+            ConnectionLocalPos = Vector3.zero;
+            PrevPlatformRot = Quaternion.identity;
             PlatformDisplacementDelta = Vector3.zero;
             PlatformLinearVelocity = Vector3.zero;
             PlatformYawDeltaDeg = 0f;

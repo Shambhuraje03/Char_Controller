@@ -27,13 +27,16 @@ namespace ParkourController.Motor
         private CharacterController _cc;
         private LocomotionConfig _locomotionConfig;
         private JumpConfig _jumpConfig;
+        private ParkourConfig _parkourConfig;
         private FluidFlightConfig _fluidFlightConfig;
         private ICharacterIK _ikSystem;
         private Action<float> _emitCameraTrauma;
+        private Action _onPinchCrushed;
         private Transform _cameraTransform;
 
         private bool _hadWalkableCollisionHit;
         private Vector3 _collisionWalkableNormal = Vector3.up;
+        private Collider _collisionWalkableCollider;
 
         private Vector3 _lastSteepCollisionNormal;
         private int _lastSteepCollisionFrame = -10;
@@ -45,17 +48,21 @@ namespace ParkourController.Motor
             CharacterController cc,
             LocomotionConfig locomotionConfig,
             JumpConfig jumpConfig,
+            ParkourConfig parkourConfig,
             FluidFlightConfig fluidFlightConfig,
             ICharacterIK ikSystem,
-            Action<float> emitCameraTrauma = null)
+            Action<float> emitCameraTrauma = null,
+            Action onPinchCrushed = null)
         {
             _context = context;
             _cc = cc;
             _locomotionConfig = locomotionConfig;
             _jumpConfig = jumpConfig;
+            _parkourConfig = parkourConfig;
             _fluidFlightConfig = fluidFlightConfig;
             _ikSystem = ikSystem;
             _emitCameraTrauma = emitCameraTrauma;
+            _onPinchCrushed = onPinchCrushed;
 
             if (_cc != null && _locomotionConfig != null)
             {
@@ -70,6 +77,52 @@ namespace ParkourController.Motor
             IsInitialized = true;
         }
 
+        public void ResetPostureVisualsImmediate()
+        {
+            if (_locomotionConfig == null) return;
+
+            if (visualsRoot != null)
+            {
+                float h = _locomotionConfig.standingHeight;
+                Vector3 scale = visualsRoot.localScale;
+                scale.y = h * 0.5f;
+                visualsRoot.localScale = scale;
+
+                Vector3 pos = visualsRoot.localPosition;
+                pos.y = h * 0.5f;
+                visualsRoot.localPosition = pos;
+            }
+
+            if (cameraTarget != null)
+            {
+                Vector3 camPos = cameraTarget.localPosition;
+                camPos.y = _locomotionConfig.standingCameraY;
+                cameraTarget.localPosition = camPos;
+            }
+        }
+
+        public void LatchMovingPlatformImmediate(Collider groundCol)
+        {
+            if (groundCol == null || _context == null || _parkourConfig == null) return;
+
+            bool isMovingPlatformLayer =
+                (_parkourConfig.movingPlatformMask.value & (1 << groundCol.gameObject.layer)) != 0;
+
+            if (!isMovingPlatformLayer) return;
+
+            Rigidbody rb = groundCol.attachedRigidbody;
+            bool massGuardPass = rb == null || rb.isKinematic || rb.mass >= _locomotionConfig.characterMass;
+            if (!massGuardPass) return;
+
+            Transform platformTransform = groundCol.transform;
+            _context.ConnectedPlatform = platformTransform;
+            _context.ConnectedBody = rb;
+            _context.ConnectionWorldPos = transform.position;
+            _context.ConnectionLocalPos = platformTransform.InverseTransformPoint(transform.position);
+            _context.PrevPlatformRot = platformTransform.rotation;
+            _context.IsGrounded = true;
+        }
+
         private void Update()
         {
             if (!IsInitialized || _context == null || _cc == null) return;
@@ -78,16 +131,43 @@ namespace ParkourController.Motor
             float dt = _context.DeltaTime;
             if (dt <= 1e-5f) return;
 
+            if (_context.PinchRecoveryFlashTimer > 0f)
+            {
+                _context.PinchRecoveryFlashTimer = Mathf.Max(0f, _context.PinchRecoveryFlashTimer - dt);
+            }
+
             bool wasGroundedBeforeTick = _context.IsGrounded;
             bool wasSteepSlidingBeforeTick = _context.IsSteepSlopeSliding;
+            bool hadPlatformBeforeTick = _context.ConnectedPlatform != null;
+            Vector3 preDetachPlatformVel = _context.PlatformLinearVelocity;
 
-            // 1. Evaluate Dual-Probe Grounding + SnapToGround()
+            // 0. Priority 0 Safety: Proactive Moving-Platform Pinch Check
+            if (CheckProactivePinchSafety())
+            {
+                return;
+            }
+
+            // 1. Apply Pure-Yaw propagation from rotating moving platform (strictly world-Y, zero pitch/roll tilt)
+            if (_context.ConnectedPlatform != null && Mathf.Abs(_context.PlatformYawDeltaDeg) > 1e-5f)
+            {
+                Quaternion pureYaw = Quaternion.AngleAxis(_context.PlatformYawDeltaDeg, Vector3.up);
+                transform.rotation = pureYaw * transform.rotation;
+            }
+
+            // 2. Evaluate Dual-Probe Grounding + SnapToGround()
             bool groundedForTick = EvaluateGroundingAndSnap(dt, out float snapDownDeltaY);
 
-            // 2. Evaluate Steep-Slope Slide contact (0.01 < normal.y < minGroundDot)
+            // 3. Walk-off moving platform momentum inheritance
+            if (hadPlatformBeforeTick && !groundedForTick)
+            {
+                InheritPlatformMomentum(preDetachPlatformVel, includeUpwardBoost: false);
+                ClearPlatformConnection();
+            }
+
+            // 4. Evaluate Steep-Slope Slide contact (0.01 < normal.y < minGroundDot)
             bool steepSlideForTick = EvaluateSteepSlopeContact(groundedForTick, out Vector3 activeSteepNormal);
 
-            // 3. Classify landing impact on Airborne -> Walkable Grounded touchdown
+            // 5. Classify landing impact on Airborne -> Walkable Grounded touchdown
             bool handledLandingThisTick = false;
             if (!wasGroundedBeforeTick && !wasSteepSlidingBeforeTick && groundedForTick)
             {
@@ -95,25 +175,26 @@ namespace ParkourController.Motor
                 handledLandingThisTick = true;
             }
 
-            // 4. Tick active landing recovery timer & 75% HardLand CanExit lock
+            // 6. Tick active landing recovery timer & 75% HardLand CanExit lock
             TickLandingRecovery(dt, groundedForTick);
 
-            // 5. Evaluate Crouch & Slide state transitions (with HasStandingHeadroom lock)
+            // 7. Evaluate Crouch & Slide state transitions (with HasStandingHeadroom lock)
             EvaluateCrouchAndSlide(dt, groundedForTick, steepSlideForTick);
 
-            // 6. Consume Primary Jump, Steep Kick-Off Jump, or Double Jump
-            //    (Blocked while crouched/sliding with !HasStandingHeadroom)
+            // 8. Consume Primary Jump, Steep Kick-Off Jump, or Double Jump
             bool launchedJumpThisTick = EvaluateJumpAndDoubleJump(
                 dt,
                 ref groundedForTick,
                 ref steepSlideForTick,
                 activeSteepNormal,
-                ref snapDownDeltaY);
+                ref snapDownDeltaY,
+                hadPlatformBeforeTick,
+                preDetachPlatformVel);
 
-            // 7. Resize capsule (1.80 m <-> 0.90 m), clamp stepOffset by posture (>= 0.001f), and update visuals
+            // 9. Resize capsule (1.80 m <-> 0.90 m), clamp stepOffset by posture (>= 0.001f), and update visuals
             ApplyPostureCapsuleAndStepOffset(dt, groundedForTick, steepSlideForTick);
 
-            // 8. Velocity & Yaw Integration (SteepSlopeSlide vs. Ground Slide vs. Standard Ground/Airborne)
+            // 10. Velocity & Yaw Integration (SteepSlopeSlide vs. Ground Slide vs. Standard Ground/Airborne)
             Vector3 moveDisp;
             if (steepSlideForTick)
             {
@@ -143,7 +224,7 @@ namespace ParkourController.Motor
                 }
             }
 
-            // 9. ExternalVelocity exponential decay (frame-rate independent)
+            // 11. ExternalVelocity exponential decay (frame-rate independent)
             Vector3 externalDisp = _context.ExternalVelocity * dt;
             float decayK = (groundedForTick || steepSlideForTick)
                 ? _locomotionConfig.externalGroundDecay
@@ -155,28 +236,30 @@ namespace ParkourController.Motor
                 _context.ExternalVelocity = Vector3.zero;
             }
 
-            // 10. Platform edge-floating slide-off when half-off a flat ledge lip
+            // 12. Platform edge-floating slide-off when half-off a flat ledge lip
             Vector3 edgeSlideDisp = ComputeEdgeFloatingSlideOff(dt, groundedForTick, steepSlideForTick);
 
-            // 11. 3D Overhead Corner Correction nudge folded into the single frame Move()
+            // 13. 3D Overhead Corner Correction nudge folded into the single frame Move()
             Vector3 overheadNudgeDisp = (!groundedForTick && !steepSlideForTick &&
                                          _context.VerticalVelocity > 0f && _context.OverheadCornerNudgeActive)
                 ? _context.OverheadNudgeDisplacement
                 : Vector3.zero;
 
-            // 12. Combine total displacement and apply Acute Concave Wall-Crease projection
+            // 14. Combine total displacement and apply Acute Concave Wall-Crease projection
+            Vector3 platformDisp = _context.PlatformDisplacementDelta;
             Vector3 totalDisplacement =
                 moveDisp +
                 edgeSlideDisp +
                 overheadNudgeDisp +
-                _context.PlatformDisplacementDelta +
+                platformDisp +
                 externalDisp;
 
             totalDisplacement = ApplyAcuteWallCreaseProjection(totalDisplacement);
 
-            // 13. Execute Single-Move()-Per-Tick Invariant
+            // 15. Execute Single-Move()-Per-Tick Invariant
             _hadWalkableCollisionHit = false;
             _collisionWalkableNormal = Vector3.up;
+            _collisionWalkableCollider = null;
 
             Vector3 prevPos = transform.position;
             if (_cc.enabled)
@@ -189,7 +272,13 @@ namespace ParkourController.Motor
                 _context.LastCollisionFlags = CollisionFlags.None;
             }
 
-            // 14. Solid ceiling head-bonk clamp (retain velocity during active corner-only nudge)
+            // 16. Reactive Pinch Check: simultaneous Above + Below crush on moving platform
+            if (CheckReactivePinchSafety())
+            {
+                return;
+            }
+
+            // 17. Solid ceiling head-bonk clamp (retain velocity during active corner-only nudge)
             if ((_context.LastCollisionFlags & CollisionFlags.Above) != 0 && _context.VerticalVelocity > 0f)
             {
                 if (!_context.OverheadCornerNudgeActive || _context.OverheadInnerHit)
@@ -200,8 +289,8 @@ namespace ParkourController.Motor
                 }
             }
 
-            // 15. Platform-relative post-collision velocity readback
-            Vector3 actualWorldDisp = transform.position - prevPos - _context.PlatformDisplacementDelta;
+            // 18. Platform-relative post-collision velocity readback
+            Vector3 actualWorldDisp = transform.position - prevPos - platformDisp;
             Vector3 actualVel = actualWorldDisp / dt;
             _context.ActualVelocity = actualVel;
             _context.ActualPlanarSpeed = new Vector2(actualVel.x, actualVel.z).magnitude;
@@ -212,7 +301,6 @@ namespace ParkourController.Motor
                 (_context.ActualPlanarSpeed < _locomotionConfig.pivotMinSpeed * _locomotionConfig.wallPushSpeedRatio) &&
                 ((_context.LastCollisionFlags & CollisionFlags.Sides) != 0);
 
-            // Stop slide immediately if slammed head-on into a solid wall or unsteppable 0.25 m curb
             if (_context.IsSliding && _context.SlideTimer > 0.08f &&
                 _context.ActualPlanarSpeed < _locomotionConfig.slideExitSpeed * 0.7f &&
                 ((_context.LastCollisionFlags & CollisionFlags.Sides) != 0))
@@ -220,7 +308,7 @@ namespace ParkourController.Motor
                 ExitGroundSlide();
             }
 
-            // 16. Finalize post-move grounding, latch PeakDownwardSpeed, and update SteepSlide flag
+            // 19. Finalize post-move grounding & latch next tick's Moving Platform local-space anchor
             FinalizePostMoveGrounding(
                 dt,
                 groundedForTick,
@@ -230,8 +318,135 @@ namespace ParkourController.Motor
                 wasSteepSlidingBeforeTick,
                 handledLandingThisTick);
 
-            // 17. Update telemetry state label
+            UpdateMovingPlatformConnection(launchedJumpThisTick);
+
+            // 20. Update telemetry state label
             UpdateStateLabel();
+        }
+
+        private bool CheckProactivePinchSafety()
+        {
+            if (_context.ConnectedPlatform == null) return false;
+
+            // Step 1: Standing headroom blocked on ascending/moving platform -> auto-crouch to 0.90 m
+            if (!_context.HasStandingHeadroom && _context.HasCrouchHeadroom)
+            {
+                _context.IsCrouching = true;
+                _context.CrouchToggleActive = true;
+                _context.IsCrouchActive = true;
+                _context.SprintToggleActive = false;
+                _context.IsSprintActive = false;
+                return false;
+            }
+
+            // Step 2: Even crouched clearance (0.90 m) fails -> Priority 0 PinchRecovery
+            if (!_context.HasCrouchHeadroom)
+            {
+                _context.IsCrushed = true;
+                _context.PinchRecoveryCount++;
+                _context.PinchRecoveryFlashTimer = 0.75f;
+                _context.ActiveStateLabel = "Safety.PinchRecovery";
+                _onPinchCrushed?.Invoke();
+                return true;
+            }
+
+            return false;
+        }
+
+        private bool CheckReactivePinchSafety()
+        {
+            bool aboveAndBelow = (_context.LastCollisionFlags & (CollisionFlags.Above | CollisionFlags.Below))
+                                 == (CollisionFlags.Above | CollisionFlags.Below);
+
+            if (!aboveAndBelow) return false;
+            if (_context.ConnectedPlatform == null && _context.PlatformDisplacementDelta.sqrMagnitude < 1e-8f) return false;
+
+            if (_context.HasCrouchHeadroom && !_context.IsCrouching)
+            {
+                _context.IsCrouching = true;
+                _context.CrouchToggleActive = true;
+                _context.IsCrouchActive = true;
+                return false;
+            }
+
+            if (!_context.HasCrouchHeadroom)
+            {
+                _context.IsCrushed = true;
+                _context.PinchRecoveryCount++;
+                _context.PinchRecoveryFlashTimer = 0.75f;
+                _context.ActiveStateLabel = "Safety.PinchRecovery";
+                _onPinchCrushed?.Invoke();
+                return true;
+            }
+
+            return false;
+        }
+
+        private void InheritPlatformMomentum(Vector3 platformVel, bool includeUpwardBoost)
+        {
+            Vector3 horizVel = new Vector3(platformVel.x, 0f, platformVel.z);
+            float horizMag = horizVel.magnitude;
+            if (horizMag > 0.05f)
+            {
+                float clampedMag = Mathf.Min(horizMag, _locomotionConfig.maxInheritedHorizontalSpeed);
+                _context.ExternalVelocity += (horizVel / horizMag) * clampedMag;
+            }
+
+            if (includeUpwardBoost && platformVel.y > 0.05f)
+            {
+                float upBoost = Mathf.Min(platformVel.y, _locomotionConfig.maxInheritedVerticalSpeed);
+                _context.VerticalVelocity += upBoost;
+                _context.Velocity.y = _context.VerticalVelocity;
+            }
+        }
+
+        private void ClearPlatformConnection()
+        {
+            _context.ConnectedPlatform = null;
+            _context.ConnectedBody = null;
+            _context.PlatformDisplacementDelta = Vector3.zero;
+            _context.PlatformLinearVelocity = Vector3.zero;
+            _context.PlatformYawDeltaDeg = 0f;
+        }
+
+        private void UpdateMovingPlatformConnection(bool launchedJumpThisTick)
+        {
+            if (!_context.IsGrounded || launchedJumpThisTick)
+            {
+                ClearPlatformConnection();
+                return;
+            }
+
+            Collider groundCol = _context.GroundCollider != null ? _context.GroundCollider : _collisionWalkableCollider;
+            if (groundCol == null)
+            {
+                ClearPlatformConnection();
+                return;
+            }
+
+            bool isMovingPlatformLayer = _parkourConfig != null &&
+                ((_parkourConfig.movingPlatformMask.value & (1 << groundCol.gameObject.layer)) != 0);
+
+            if (!isMovingPlatformLayer)
+            {
+                ClearPlatformConnection();
+                return;
+            }
+
+            Rigidbody rb = groundCol.attachedRigidbody;
+            bool massGuardPass = rb == null || rb.isKinematic || rb.mass >= _locomotionConfig.characterMass;
+            if (!massGuardPass)
+            {
+                ClearPlatformConnection();
+                return;
+            }
+
+            Transform platformTransform = groundCol.transform;
+            _context.ConnectedPlatform = platformTransform;
+            _context.ConnectedBody = rb;
+            _context.ConnectionWorldPos = transform.position;
+            _context.ConnectionLocalPos = platformTransform.InverseTransformPoint(transform.position);
+            _context.PrevPlatformRot = platformTransform.rotation;
         }
 
         private void EvaluateCrouchAndSlide(float dt, bool groundedForTick, bool steepSlideForTick)
@@ -250,7 +465,6 @@ namespace ParkourController.Motor
                     _context.SlideCooldown = _locomotionConfig.slideCooldown;
                 }
 
-                // In open air, restore standing posture unless ceiling overhead blocks it
                 if (!groundedForTick && _context.IsCrouching && _context.HasStandingHeadroom && !_context.CrouchHeld)
                 {
                     _context.IsCrouching = false;
@@ -274,7 +488,6 @@ namespace ParkourController.Motor
                 return;
             }
 
-            // 1. Check Slide Entry: pressing Crouch while sprinting on walkable ground
             bool crouchTriggered = _context.RollBufferTimer > 0f || (_context.IsCrouchActive && !_context.IsCrouching);
             bool fastEnoughToSlide = Mathf.Max(_context.ActualPlanarSpeed, _context.PlanarSpeed) >= _locomotionConfig.slideMinEntrySpeed;
 
@@ -284,12 +497,10 @@ namespace ParkourController.Motor
                 return;
             }
 
-            // 2. Maintain or Exit Active Ground Slide
             if (_context.IsSliding)
             {
                 _context.SlideTimer += dt;
 
-                // Allow early manual cancel into Crouch/Stand once minimum slide duration has elapsed
                 bool manualCancel = _context.SlideTimer >= _locomotionConfig.slideMinDuration && _context.RollBufferTimer > 0f;
                 bool tooSlow = _context.SlideSpeed <= _locomotionConfig.slideExitSpeed;
                 bool flatTimeout = !_context.IsSlidingDownhill && _context.SlideTimer >= _locomotionConfig.slideMaxFlatDuration;
@@ -302,7 +513,6 @@ namespace ParkourController.Motor
                 return;
             }
 
-            // 3. Standard Grounded Crouch (locked low until inset HasStandingHeadroom passes)
             if (_context.IsCrouchActive)
             {
                 _context.IsCrouching = true;
@@ -311,15 +521,7 @@ namespace ParkourController.Motor
             }
             else if (_context.IsCrouching)
             {
-                if (_context.HasStandingHeadroom)
-                {
-                    _context.IsCrouching = false;
-                }
-                else
-                {
-                    // Standing headroom blocked: stay safely crouched under the 1.10 m ceiling
-                    _context.IsCrouching = true;
-                }
+                _context.IsCrouching = !_context.HasStandingHeadroom;
             }
         }
 
@@ -330,8 +532,6 @@ namespace ParkourController.Motor
             _context.SlideTimer = 0f;
             _context.RollBufferTimer = 0f;
 
-            // Clear Toggle Crouch on Slide launch so open-space slides auto-stand when finished
-            // (low-ceiling tunnels still automatically route into Crouch on ExitGroundSlide)
             _context.CrouchToggleActive = false;
             _context.IsCrouchActive = _context.CrouchHeld;
 
@@ -356,7 +556,6 @@ namespace ParkourController.Motor
             _context.IsSlidingDownhill = false;
             _context.SlideCooldown = _locomotionConfig.slideCooldown;
 
-            // Route Slide automatically into Crouch whenever overhead standing clearance is blocked
             if (!_context.HasStandingHeadroom || _context.IsCrouchActive)
             {
                 _context.IsCrouching = true;
@@ -378,7 +577,6 @@ namespace ParkourController.Motor
                 ? _context.GroundNormal.normalized
                 : Vector3.up;
 
-            // Subtle lateral steering while sliding
             Vector3 slideDir = _context.SlideDirection.sqrMagnitude > 0.01f
                 ? _context.SlideDirection.normalized
                 : new Vector3(transform.forward.x, 0f, transform.forward.z).normalized;
@@ -391,7 +589,6 @@ namespace ParkourController.Motor
                 _context.SlideDirection = slideDir;
             }
 
-            // Downhill tangential gravity: |g_base| * sin(slopeAngle) sustains & boosts hill slides
             float baseG = _jumpConfig != null
                 ? Mathf.Abs(_jumpConfig.BaseGravity)
                 : Mathf.Abs(_locomotionConfig.baselineGravity);
@@ -425,20 +622,19 @@ namespace ParkourController.Motor
             _context.Velocity.z = planarVel.z;
             _context.PlanarSpeed = _context.SlideSpeed;
 
-            // Project slide velocity onto slope plane so downhill slides hug ramps cleanly
             Vector3 slopeVel = Vector3.ProjectOnPlane(planarVel, groundNormal);
             if (slopeVel.sqrMagnitude > 1e-6f)
             {
                 slopeVel = slopeVel.normalized * _context.SlideSpeed;
             }
 
-            // Face slide direction cleanly
             Quaternion targetRot = Quaternion.LookRotation(slideDir, Vector3.up);
             transform.rotation = Quaternion.RotateTowards(transform.rotation, targetRot, 480f * dt);
 
+            bool onAscendingPlatform = _context.ConnectedPlatform != null && _context.PlatformDisplacementDelta.y > 0.0001f;
             float stickY = _context.SnappedToGroundThisTick
                 ? snapDownDeltaY
-                : _locomotionConfig.groundedStickVelocity * dt;
+                : (onAscendingPlatform ? 0f : _locomotionConfig.groundedStickVelocity * dt);
 
             _context.VerticalVelocity = 0f;
             _context.Velocity.y = slopeVel.y;
@@ -452,15 +648,12 @@ namespace ParkourController.Motor
             bool lowPosture = _context.IsCrouching || _context.IsSliding;
             float targetHeight = lowPosture ? _locomotionConfig.crouchHeight : _locomotionConfig.standingHeight;
 
-            // Shrink/expand height and center.y proportionally so bottom hemisphere stays pinned to the floor
             if (!Mathf.Approximately(_cc.height, targetHeight))
             {
                 _cc.height = targetHeight;
                 _cc.center = new Vector3(0f, targetHeight * 0.5f, 0f);
             }
 
-            // Posture-clamped stepOffset (strictly >= 0.001f for Unity 6.3+ positive-only validation):
-            // Standing (1.80 m) -> 0.350 m | Crouch (0.90 m) -> <= 0.165 m | Slide / Airborne / Steep -> 0.010 m
             float minStep = Mathf.Max(0.001f, _locomotionConfig.minStepOffset);
             if (!groundedForTick || steepSlideForTick || _context.IsSliding)
             {
@@ -472,12 +665,11 @@ namespace ParkourController.Motor
                 _cc.stepOffset = Mathf.Clamp(_locomotionConfig.baseStepOffset, minStep, maxSafeStep);
             }
 
-            // Smooth greybox capsule visual and camera target height for clear Stage 2 visual feedback
             float lerpFactor = 1f - Mathf.Exp(-_locomotionConfig.postureVisualLerpSpeed * dt);
 
             if (visualsRoot != null)
             {
-                float targetScaleY = targetHeight * 0.5f; // Default Unity capsule mesh is 2 m tall
+                float targetScaleY = targetHeight * 0.5f;
                 Vector3 scale = visualsRoot.localScale;
                 scale.y = Mathf.Lerp(scale.y, targetScaleY, lerpFactor);
                 visualsRoot.localScale = scale;
@@ -516,7 +708,7 @@ namespace ParkourController.Motor
                 return true;
             }
 
-            float descendingExtra = Mathf.Max(0f, -_context.PlatformDisplacementDelta.y);
+            float descendingExtra = Mathf.Max(0f, -_context.PlatformDisplacementDelta.y) + 0.08f;
             float maxSnapDist = _locomotionConfig.snapToGroundMaxDist + descendingExtra;
             float maxSnapSpeed = _context.IsSliding
                 ? Mathf.Max(_locomotionConfig.snapToGroundMaxSpeed, _locomotionConfig.slideMaxSpeed + 2f)
@@ -804,7 +996,9 @@ namespace ParkourController.Motor
             ref bool groundedForTick,
             ref bool steepSlideForTick,
             Vector3 activeSteepNormal,
-            ref float snapDownDeltaY)
+            ref float snapDownDeltaY,
+            bool hadPlatformBeforeTick,
+            Vector3 preDetachPlatformVel)
         {
             if (_context.DoubleJumpYawBoostTimer > 0f)
             {
@@ -816,14 +1010,13 @@ namespace ParkourController.Motor
                 return false;
             }
 
-            // Block jumping while trapped in low posture under a ceiling (prevents ceiling-clip stand-ups)
             if ((_context.IsCrouching || _context.IsSliding) && !_context.HasStandingHeadroom)
             {
                 _context.JumpBufferTimer = 0f;
                 return false;
             }
 
-            // 1. Primary Jump (Walkable Grounded or Coyote Window — supports momentum-preserving Slide-Jump!)
+            // 1. Primary Jump (Walkable Grounded or Coyote Window — inherits Moving Platform momentum)
             bool canPrimaryJump =
                 (groundedForTick || _context.CoyoteTimer > 0f) &&
                 !steepSlideForTick &&
@@ -842,6 +1035,13 @@ namespace ParkourController.Motor
                 _context.CrouchToggleActive = false;
                 _context.VerticalVelocity = _jumpConfig.PrimaryJumpVelocity;
                 _context.Velocity.y = _context.VerticalVelocity;
+
+                if (hadPlatformBeforeTick && _context.ConnectedPlatform != null)
+                {
+                    InheritPlatformMomentum(preDetachPlatformVel, includeUpwardBoost: true);
+                    ClearPlatformConnection();
+                }
+
                 _context.JumpBufferTimer = 0f;
                 _context.CoyoteTimer = 0f;
                 _context.TimeSinceLastJump = 0f;
@@ -1099,6 +1299,9 @@ namespace ParkourController.Motor
                     ? _context.GroundNormal.normalized
                     : Vector3.up;
 
+                bool onMovingPlatform = _context.ConnectedPlatform != null;
+                bool onAscendingPlatform = onMovingPlatform && _context.PlatformDisplacementDelta.y > 0.0001f;
+
                 bool isStaticOnSlope =
                     planarVel.sqrMagnitude < 0.01f &&
                     (_context.RawMoveInput.sqrMagnitude < 0.0025f || _context.IsLandingRecoveryLocked) &&
@@ -1112,8 +1315,15 @@ namespace ParkourController.Motor
                     _context.PlanarSpeed = 0f;
                     _context.VerticalVelocity = 0f;
                     _context.Velocity.y = 0f;
-                    _context.VerticalDisplacementY = 0f;
-                    return Vector3.zero;
+
+                    float surfaceCorrectionY = 0f;
+                    if (onMovingPlatform && Mathf.Abs(_context.SignedGroundGap) > 0.002f)
+                    {
+                        surfaceCorrectionY = Mathf.Clamp(-_context.SignedGroundGap, -0.08f, 0.08f);
+                    }
+
+                    _context.VerticalDisplacementY = surfaceCorrectionY;
+                    return new Vector3(0f, surfaceCorrectionY, 0f);
                 }
 
                 Vector3 slopeVel = Vector3.ProjectOnPlane(planarVel, groundNormal);
@@ -1124,7 +1334,7 @@ namespace ParkourController.Motor
 
                 float stickY = _context.SnappedToGroundThisTick
                     ? snapDownDeltaY
-                    : _locomotionConfig.groundedStickVelocity * dt;
+                    : (onAscendingPlatform ? 0f : _locomotionConfig.groundedStickVelocity * dt);
 
                 _context.VerticalVelocity = 0f;
                 _context.Velocity.y = slopeVel.y;
@@ -1338,6 +1548,12 @@ namespace ParkourController.Motor
 
         private void UpdateStateLabel()
         {
+            if (_context.PinchRecoveryFlashTimer > 0f)
+            {
+                _context.ActiveStateLabel = "Safety.PinchRecovery";
+                return;
+            }
+
             if (_context.IsSteepSlopeSliding)
             {
                 _context.ActiveStateLabel = "Grounded.SteepSlopeSlide";
@@ -1413,6 +1629,7 @@ namespace ParkourController.Motor
             {
                 _hadWalkableCollisionHit = true;
                 _collisionWalkableNormal = hit.normal;
+                _collisionWalkableCollider = hit.collider;
                 return;
             }
 
